@@ -23,7 +23,7 @@ still missing.
      remembered.
   4. Save export/import (web toolbar), in the same save format as the terminal
      version.
-- Version: `version` in `package.json` (currently `0.12.2`) is the only version
+- Version: `version` in `package.json` (currently `0.12.3`) is the only version
   number; the title screen and README print it. Chinese localization and the
   browser build are player-visible changes, so bump according to section 9 of
   `AGENTS.md`.
@@ -205,7 +205,7 @@ implementation is governed by the code and `data/corpus`.
 | C2 | BLUE_CANDLE | Blue Candle (蓝蜡烛) | Unplayable Curse cards can be played | `src/content/relics/uncommon.ts:41` |
 | C3 | HAND_DRILL | Hand Drill (手钻) | When you break an enemy's Block, apply 2 Vulnerable | `src/content/relics/shop.ts:66` |
 | D1 | FROZEN_EYE | Frozen Eye (冻结之眼) | Show the draw pile in real order when viewing it | `src/content/relics/shop.ts:57` (partial: UI not wired) |
-| D2 | NLOTHS_HUNGRY_FACE | N'loth's Hungry Face (饥饿的脸) | The next non-Boss chest is empty | `src/content/relics/event.ts:184` (partial: mechanics TBD, comment NV-LIMIT) |
+| D2 | NLOTHS_HUNGRY_FACE | N'loth's Hungry Face (恩洛斯的饥饿的脸) | The next non-Boss chest is empty | `src/content/relics/event.ts:184` (partial: mechanics TBD, comment NV-LIMIT) |
 
 ### Implementation Suggestions (by Batch)
 

@@ -1,10 +1,8 @@
 // Chinese display names, keyed by content id. Card, relic and potion names
 // were matched against two archived name tables of the official Simplified
 // Chinese localization; power, monster, event, character, orb and stance names
-// are transcribed from the same localization. GREMLIN_VISAGE,
-// NLOTHS_HUNGRY_FACE and SSSERPENT_HEAD keep the project's preferred names
-// instead of the official ones. This file is data: it is read by runlogic.ts
-// and the text/* lookups, never by the engine.
+// are transcribed from the same localization. This file is data: it is read by
+// runlogic.ts and the text/* lookups, never by the engine.
 
 /** Card names. */
 export const CARD_ZH: Readonly<Record<string, string>> = {
@@ -445,7 +443,7 @@ export const RELIC_ZH: Readonly<Record<string, string>> = {
   GOLDEN_IDOL: "金神像",
   GOLD_PLATED_CABLES: "镀金缆线",
   GREMLIN_HORN: "地精之角",
-  GREMLIN_VISAGE: "地精的脸",
+  GREMLIN_VISAGE: "地精容貌",
   HAND_DRILL: "手钻",
   HAPPY_FLOWER: "开心小花",
   HOLY_WATER: "圣水",
@@ -482,7 +480,7 @@ export const RELIC_ZH: Readonly<Record<string, string>> = {
   NINJA_SCROLL: "忍术卷轴",
   NIRVANA: "涅槃",
   NLOTHS_GIFT: "恩洛斯的礼物",
-  NLOTHS_HUNGRY_FACE: "饥饿的脸",
+  NLOTHS_HUNGRY_FACE: "恩洛斯的饥饿的脸",
   NUCLEAR_BATTERY: "核能电池",
   NUNCHAKU: "双节棍",
   ODDLY_SMOOTH_STONE: "意外光滑的石头",
@@ -530,7 +528,7 @@ export const RELIC_ZH: Readonly<Record<string, string>> = {
   SNECKO_SKULL: "异蛇头骨",
   SOZU: "添水",
   SPIRIT_POOP: "精灵便便",
-  SSSERPENT_HEAD: "异蛇的头",
+  SSSERPENT_HEAD: "蛇的头",
   STONE_CALENDAR: "历石",
   STRANGE_SPOON: "奇怪的勺子",
   STRAWBERRY: "草莓",

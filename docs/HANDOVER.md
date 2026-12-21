@@ -15,7 +15,7 @@
   2. 浏览器版：同一套游戏代码跑在 xterm.js 上，静态站点可直接玩。
   3. 亮/暗主题切换（白底为默认），选择会被记住。
   4. 存档导出/导入（网页工具栏），与终端版存档格式相同。
-- 版本：`package.json` 的 `version`（当前 `0.12.2`）是唯一版本号，标题页和
+- 版本：`package.json` 的 `version`（当前 `0.12.3`）是唯一版本号，标题页和
   README 会打印它。汉化与网页版属于玩家可见改动，bump 按 `AGENTS.md` 第 9 节走。
 - 技术栈：Bun + TypeScript，`dependencies` 保持为空（零运行时依赖），
   devDependency 用于类型检查、Node 启动入口（`tsx`）与浏览器版打包（xterm.js）。
@@ -165,7 +165,7 @@ bun run fuzz               # 引擎改动后跑
 | C2 | BLUE_CANDLE | 蓝蜡烛 | 不可用的诅咒牌可以打出 | `src/content/relics/uncommon.ts:41` |
 | C3 | HAND_DRILL | 手钻 | 击破敌人格挡时施加 2 层易伤 | `src/content/relics/shop.ts:66` |
 | D1 | FROZEN_EYE | 冻结之眼 | 查看抽牌堆时按真实顺序显示 | `src/content/relics/shop.ts:57`（部分：UI 未接线） |
-| D2 | NLOTHS_HUNGRY_FACE | 饥饿的脸 | 下个非 Boss 宝箱为空 | `src/content/relics/event.ts:184`（部分：机制待定，注释 NV-LIMIT） |
+| D2 | NLOTHS_HUNGRY_FACE | 恩洛斯的饥饿的脸 | 下个非 Boss 宝箱为空 | `src/content/relics/event.ts:184`（部分：机制待定，注释 NV-LIMIT） |
 
 ### 实现建议（按批）
 

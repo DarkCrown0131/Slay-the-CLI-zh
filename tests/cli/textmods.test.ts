@@ -58,10 +58,10 @@ describe("relicText", () => {
       expect(relicText(id)).not.toContain("\n");
     }
   });
-  test("uses the chosen relic names and their actual effects", () => {
-    expect(RELIC_ZH.GREMLIN_VISAGE).toBe("地精的脸");
-    expect(RELIC_ZH.NLOTHS_HUNGRY_FACE).toBe("饥饿的脸");
-    expect(RELIC_ZH.SSSERPENT_HEAD).toBe("异蛇的头");
+  test("uses the official relic names and their actual effects", () => {
+    expect(RELIC_ZH.GREMLIN_VISAGE).toBe("地精容貌");
+    expect(RELIC_ZH.NLOTHS_HUNGRY_FACE).toBe("恩洛斯的饥饿的脸");
+    expect(RELIC_ZH.SSSERPENT_HEAD).toBe("蛇的头");
     expect(relicText("HOLY_WATER")).toBe("替换至纯之水。每场战斗开始时，将 3 张奇迹加入你的手牌。");
     expect(relicText("GREMLIN_VISAGE")).toBe("每场战斗开始时，你拥有 1 层虚弱。");
     expect(relicText("NLOTHS_HUNGRY_FACE")).toBe("你打开的下一个非首领宝箱将是空的。");

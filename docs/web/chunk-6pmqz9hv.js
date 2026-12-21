@@ -23897,7 +23897,7 @@ var RELIC_ZH = {
   GOLDEN_IDOL: "金神像",
   GOLD_PLATED_CABLES: "镀金缆线",
   GREMLIN_HORN: "地精之角",
-  GREMLIN_VISAGE: "地精的脸",
+  GREMLIN_VISAGE: "地精容貌",
   HAND_DRILL: "手钻",
   HAPPY_FLOWER: "开心小花",
   HOLY_WATER: "圣水",
@@ -23934,7 +23934,7 @@ var RELIC_ZH = {
   NINJA_SCROLL: "忍术卷轴",
   NIRVANA: "涅槃",
   NLOTHS_GIFT: "恩洛斯的礼物",
-  NLOTHS_HUNGRY_FACE: "饥饿的脸",
+  NLOTHS_HUNGRY_FACE: "恩洛斯的饥饿的脸",
   NUCLEAR_BATTERY: "核能电池",
   NUNCHAKU: "双节棍",
   ODDLY_SMOOTH_STONE: "意外光滑的石头",
@@ -23982,7 +23982,7 @@ var RELIC_ZH = {
   SNECKO_SKULL: "异蛇头骨",
   SOZU: "添水",
   SPIRIT_POOP: "精灵便便",
-  SSSERPENT_HEAD: "异蛇的头",
+  SSSERPENT_HEAD: "蛇的头",
   STONE_CALENDAR: "历石",
   STRANGE_SPOON: "奇怪的勺子",
   STRAWBERRY: "草莓",
@@ -29436,7 +29436,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.2",
+  version: "0.12.3",
   private: true,
   type: "module",
   scripts: {
@@ -65178,5 +65178,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=3EDBA93311076FD764756E2164756E21
-//# sourceMappingURL=chunk-h1vf3qd1.js.map
+//# debugId=4D03C762A6A9E31A64756E2164756E21
+//# sourceMappingURL=chunk-6pmqz9hv.js.map
