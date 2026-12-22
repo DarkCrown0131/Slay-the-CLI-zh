@@ -15,7 +15,7 @@
   2. 浏览器版：同一套游戏代码跑在 xterm.js 上，静态站点可直接玩。
   3. 亮/暗主题切换（白底为默认），选择会被记住。
   4. 存档导出/导入（网页工具栏），与终端版存档格式相同。
-- 版本：`package.json` 的 `version`（当前 `0.12.3`）是唯一版本号，标题页和
+- 版本：`package.json` 的 `version`（当前 `0.12.4`）是唯一版本号，标题页和
   README 会打印它。汉化与网页版属于玩家可见改动，bump 按 `AGENTS.md` 第 9 节走。
 - 技术栈：Bun + TypeScript，`dependencies` 保持为空（零运行时依赖），
   devDependency 用于类型检查、Node 启动入口（`tsx`）与浏览器版打包（xterm.js）。

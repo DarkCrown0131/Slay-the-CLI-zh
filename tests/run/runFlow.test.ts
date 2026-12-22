@@ -596,12 +596,14 @@ describe("act transitions", () => {
     // boss chest floor bump already applied
     expect(s.run.floor).toBe(17);
 
-    // take one boss relic: the whole group closes
+    // take one boss relic: the whole group closes and its spent lines leave
+    // the screen instead of lingering as unselectable choices
     const relicIdx = room.entries.findIndex((e) => e.kind === "bossRelic");
     s = advance(s, { cmd: "takeReward", i: relicIdx }, bundle);
     const after = s.run.room!;
     if (after.kind !== "rewards") throw new Error("not rewards");
-    expect(after.entries.filter((e) => e.kind === "bossRelic").every((e) => e.taken)).toBe(true);
+    expect(after.entries.some((e) => e.kind === "bossRelic")).toBe(false);
+    expect(after.entries.some((e) => e.taken)).toBe(false);
 
     // dirty the counters/chances so the reset is observable
     expect(s.rng.run.cardRng.counter).toBeLessThan(250);

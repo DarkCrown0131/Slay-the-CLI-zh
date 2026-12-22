@@ -1250,7 +1250,7 @@ function buildRest(g: GameState, room: Extract<RoomState, { kind: "rest" }>, pag
   const items: RawItem[] = [];
   const intro: string[] = [];
   if (room.used) {
-    intro.push("You have already used this rest site.");
+    intro.push("你已经使用过这个休整处了。");
     items.push({ label: "继续", action: cmd({ cmd: "proceed" }) });
   } else {
     const heal = restHealPreview(g.run);

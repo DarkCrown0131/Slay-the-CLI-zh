@@ -786,6 +786,11 @@ export function handleRunCommand(state: GameState, ctx: EffectCtx, registry: Rng
         case "bossRelic":
           addRelic(ctx, e.id);
           markGroupTaken(room.entries, e.group);
+          // The chosen relic closes its group. Drop the spent lines now:
+          // pickups such as Tiny House and Calling Bell append their rewards
+          // to this screen, and keeping taken lines buries those rewards
+          // behind rows that can no longer be selected.
+          room.entries = room.entries.filter((entry) => !entry.taken);
           break;
       }
       break;

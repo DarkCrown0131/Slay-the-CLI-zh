@@ -3631,6 +3631,7 @@ function handleRunCommand(state, ctx, registry, cmd) {
         case "bossRelic":
           addRelic(ctx, e.id);
           markGroupTaken(room.entries, e.group);
+          room.entries = room.entries.filter((entry) => !entry.taken);
           break;
       }
       break;
@@ -29436,7 +29437,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.3",
+  version: "0.12.4",
   private: true,
   type: "module",
   scripts: {
@@ -52790,7 +52791,7 @@ function buildRest(g, room, page, focusI, bundle) {
   const items = [];
   const intro = [];
   if (room.used) {
-    intro.push("You have already used this rest site.");
+    intro.push("你已经使用过这个休整处了。");
     items.push({ label: "继续", action: cmd({ cmd: "proceed" }) });
   } else {
     const heal = restHealPreview(g.run);
@@ -65178,5 +65179,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=4D03C762A6A9E31A64756E2164756E21
-//# sourceMappingURL=chunk-6pmqz9hv.js.map
+//# debugId=5BE1EE4609C3610864756E2164756E21
+//# sourceMappingURL=chunk-62n0b5xb.js.map

@@ -191,6 +191,41 @@ describe("Tiny House", () => {
     expect(s.rng.run.potionRng.counter).toBe(before.rng.run.potionRng.counter);
     expect(s.rng.floor.miscRng.counter).toBeGreaterThan(before.rng.floor.miscRng.counter);
   });
+
+  test("the boss screen keeps only the fresh rewards from the pickup", () => {
+    const base = createRun({ seed: "TINYREWARDS", bundle, character: "DEFECT" });
+    const cardIds = ["RAINBOW", "MACHINE_LEARNING", "HYPERBEAM"] as const;
+    base.run.room = {
+      kind: "rewards",
+      source: "boss",
+      entries: [
+        { kind: "gold", amount: 98, taken: true },
+        { kind: "potion", id: "FRUIT_JUICE", taken: true },
+        ...cardIds.map((id, i) => ({
+          kind: "card" as const,
+          group: 0,
+          id,
+          rarity: "rare" as const,
+          upgraded: false,
+          taken: true,
+        })),
+        { kind: "bossRelic", group: 1, id: "COFFEE_DRIPPER", taken: false },
+        { kind: "bossRelic", group: 1, id: "TINY_HOUSE", taken: false },
+        { kind: "bossRelic", group: 1, id: "SNECKO_EYE", taken: false },
+      ],
+    };
+    const tinyIdx = 2 + cardIds.length + 1; // gold, potion, cards, Coffee Dripper, TINY_HOUSE
+    const s = advance(base, { cmd: "takeReward", i: tinyIdx }, bundle);
+    const entries = rewardsOf(s);
+    expect(entries.every((e) => !e.taken)).toBe(true);
+    expect(entries.filter((e) => e.kind === "gold")).toEqual([{ kind: "gold", amount: 50, taken: false }]);
+    expect(entries.filter((e) => e.kind === "potion").length).toBe(1);
+    const cards = entries.filter((e) => e.kind === "card");
+    expect(cards.length).toBe(3);
+    expect(new Set(cards.map((e) => (e as { group: number }).group)).size).toBe(1);
+    expect(cards.every((e) => (e as { group: number }).group > 1)).toBe(true);
+    expect(s.run.room?.kind === "rewards" && s.run.room.source).toBe("boss");
+  });
 });
 
 describe("the bottles", () => {
