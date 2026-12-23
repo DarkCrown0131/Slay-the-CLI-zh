@@ -9,6 +9,7 @@ import { padClip, wrapPlain } from "./widgets";
 import { renderListScreen } from "./listScreen";
 import { clamp } from "./layout";
 import { buttonBox, buttonBoxHeight, itemButton, tintFocus } from "./cardbox";
+import { renderMatchKeep } from "./matchKeep";
 
 export function renderEvent(
   screen: SimpleListScreen,
@@ -17,6 +18,7 @@ export function renderEvent(
   theme: Theme,
   accent: string = C.current,
 ): string[] {
+  if (screen.matchKeep) return renderMatchKeep(screen, width, height, theme, accent);
   const items = screen.list.items;
   const k = items.length;
   const panelW = clamp(width - 8, 40, 78);

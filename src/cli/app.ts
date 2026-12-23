@@ -166,6 +166,24 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
       if (prev.run.room?.kind !== next.run.room?.kind) {
         ui = { ...ui, page: 0, mapScroll: 0, focus: null };
       }
+      if (next.run.room?.kind === "event") {
+        const nextView = buildView(next, ui, bundle);
+        const s = nextView.screen;
+        if (s.kind === "event" && s.matchKeep) {
+          // A match screen always picks the engine's default focus for the
+          // new phase: the card just flipped, the reward/continue prompt, or
+          // the first card still available after confirming. Drop the old
+          // event cursor while resolving it so a number key used before to
+          // move the cursor cannot pull focus back to its former slot.
+          const fresh = buildView(next, { ...ui, focus: null }, bundle).screen;
+          if (fresh.kind === "event" && fresh.matchKeep) {
+            ui = {
+              ...ui,
+              focus: fresh.list.focusI === null ? null : { scope: "event", idx: fresh.list.focusI },
+            };
+          }
+        }
+      }
       if (next.run.room?.kind === "gameOver") {
         saves.deleteSave();
       } else {

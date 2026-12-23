@@ -191,6 +191,15 @@ prices and what you cannot yet afford.
 
 ![The shop, showing seven cards for sale with prices, three relics, three potions and card removal](shots/shop.svg)
 
+**Match and Keep!** lays the twelve cards out as twelve rows. With the cursor
+on either of the first ten rows, `1`-`9` and `0` flip rows 1-10; on either of
+the last two rows, `1` and `2` flip rows 11-12. Rows outside the current number
+set read `[.]`. The arrow keys or `Tab` move the cursor, and `Enter` flips the
+row. When two cards match, the board dims, the cursor jumps to a card reward
+below it, and `1` or `Enter` takes the card; when they differ, `1` or `Enter`
+continues. If any attempts remain, the cursor returns to the first unmatched
+row. The number of attempts left is the last line of the event description.
+
 ## Saves
 
 The run is written to `~/.slay-the-cli/save.json` after **every action**, so

@@ -703,7 +703,7 @@ describe("act 3 events", () => {
 });
 
 describe("shrines", () => {
-  test("Match and Keep: matched pair joins the deck; 5 attempts then the event ends", () => {
+  test("Match and Keep: a pair is claimed on confirmation; 5 attempts end the event", () => {
     let s = forceEvent("MK1", "MATCH_AND_KEEP");
     const d = dataOf(s);
     const board = d.board as number[];
@@ -714,22 +714,43 @@ describe("shrines", () => {
     // match the class starter pair (pool slot 5, always present = BASH)
     const [a, b] = slotsOf(5);
     expect(cards[5]).toBe("BASH");
+    const bashBefore = deckIds(s).filter((id) => id === "BASH").length;
     s = pick(s, a!);
+    expect(dataOf(s).first).toBe(a);
+    expect(dataOf(s).attempts).toBe(0);
     s = pick(s, b!);
-    expect(deckIds(s).filter((id) => id === "BASH").length).toBe(2);
+    expect(dataOf(s).attempts).toBe(1);
+    expect(dataOf(s).first).toBeNull();
+    expect(dataOf(s).pending).toEqual([a, b]);
+    expect((dataOf(s).matched as boolean[]).every((m) => !m)).toBe(true);
+    expect(deckIds(s).filter((id) => id === "BASH").length).toBe(bashBefore);
+    expect(deckIds(s).length).toBe(10);
+    expect(roomOf(s).kind).toBe("event");
+
+    // The forced index 12 is the claim prompt: the pair is matched and
+    // obtained only after it is chosen.
+    s = pick(s, 12);
+    expect(dataOf(s).pending).toBeNull();
+    expect((dataOf(s).matched as boolean[])[a!]).toBe(true);
+    expect((dataOf(s).matched as boolean[])[b!]).toBe(true);
+    expect(deckIds(s).filter((id) => id === "BASH").length).toBe(bashBefore + 1);
     expect((dataOf(s).attempts as number)).toBe(1);
+    expect(roomOf(s).kind).toBe("event");
+
     // burn the remaining 4 attempts on deliberate mismatches
     for (let k = 0; k < 4; k++) {
       const first = slotsOf(0)[0]!;
       const second = slotsOf(1)[0]!;
       s = pick(s, first);
       s = pick(s, second);
-      if (roomOf(s).kind !== "event") break;
+      expect(roomOf(s).kind).toBe("event");
+      expect(dataOf(s).pending).toEqual([first, second]);
+      s = pick(s, 12);
     }
     expect(roomOf(s).kind).toBe("map");
   });
 
-  test("Match and Keep: a mismatch shows both cards until the next attempt starts", () => {
+  test("Match and Keep: a mismatch waits for Continue, then hides both cards for the next attempt", () => {
     let s = forceEvent("MK_MISMATCH", "MATCH_AND_KEEP");
     const d = dataOf(s);
     const board = d.board as number[];
@@ -741,40 +762,58 @@ describe("shrines", () => {
 
     s = pick(s, first);
     expect(dataOf(s).first).toBe(first);
-    expect(dataOf(s).last).toBeNull();
+    expect(dataOf(s).pending).toBeNull();
 
     s = pick(s, second);
     expect(dataOf(s).attempts).toBe(1);
     expect(dataOf(s).first).toBeNull();
-    expect(dataOf(s).last).toEqual([first, second]);
+    expect(dataOf(s).pending).toEqual([first, second]);
     expect((dataOf(s).matched as boolean[]).every((m) => !m)).toBe(true);
     expect(deckIds(s).length).toBe(deckBefore);
     expect(roomOf(s).kind).toBe("event");
+    // Every board option is locked while the Continue prompt is up.
+    expect(() => pick(s, board.indexOf(2))).toThrow();
 
-    // Starting the next attempt hides the old pair again; remembering it is the game.
+    // Continue clears the prompt and returns to the board; remembering the
+    // pair is the game.
+    s = pick(s, 12);
+    expect(dataOf(s).pending).toBeNull();
+    expect(dataOf(s).attempts).toBe(1);
+    expect(roomOf(s).kind).toBe("event");
+    expect(deckIds(s).length).toBe(deckBefore);
     s = pick(s, first);
     expect(dataOf(s).first).toBe(first);
     expect(dataOf(s).attempts).toBe(1);
-    expect(dataOf(s).last).toBeNull();
+    expect(dataOf(s).pending).toBeNull();
   });
 
-  test("Match and Keep: a match after a mismatch keeps both cards marked as matched", () => {
+  test("Match and Keep: a match after a mismatch is added to the deck only after claiming it", () => {
     let s = forceEvent("MK_MATCH_AFTER_MISS", "MATCH_AND_KEEP");
     const d = dataOf(s);
     const board = d.board as number[];
     const slotsOf = (poolIdx: number): number[] => board.map((p, i) => (p === poolIdx ? i : -1)).filter((i) => i !== -1);
     s = pick(s, slotsOf(0)[0]!);
     s = pick(s, slotsOf(1)[0]!);
-    expect(dataOf(s).last).not.toBeNull();
+    expect(dataOf(s).pending).not.toBeNull();
+    s = pick(s, 12);
 
     const [a, b] = slotsOf(5);
     const deckBefore = deckIds(s).length;
     s = pick(s, a!);
     s = pick(s, b!);
-    const after = dataOf(s);
+    let after = dataOf(s);
+    expect(after.attempts).toBe(2);
+    expect(after.pending).toEqual([a, b]);
+    expect((after.matched as boolean[])[a!]).toBe(false);
+    expect((after.matched as boolean[])[b!]).toBe(false);
+    expect(deckIds(s).length).toBe(deckBefore);
+    expect(roomOf(s).kind).toBe("event");
+
+    s = pick(s, 12);
+    after = dataOf(s);
     expect((after.matched as boolean[])[a!]).toBe(true);
     expect((after.matched as boolean[])[b!]).toBe(true);
-    expect(after.last).toBeNull();
+    expect(after.pending).toBeNull();
     expect(after.attempts).toBe(2);
     expect(deckIds(s).length).toBe(deckBefore + 1);
     expect(roomOf(s).kind).toBe("event");

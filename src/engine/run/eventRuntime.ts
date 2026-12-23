@@ -7,7 +7,7 @@
 // Unknown / null event ids keep the historical stub behavior: a single implicit
 // "leave" option that returns to the map (test bundles rely on this).
 
-import type { EffectCtx, EventOption, EventServices } from "../content/defs";
+import type { EffectCtx, EventOption, EventScreen, EventServices } from "../content/defs";
 import type { GameState } from "../game";
 import type { RngRegistry } from "../core/rngRegistry";
 import { buildCombatState, initializeCombat } from "../combat/setup";
@@ -22,7 +22,7 @@ export function enterEventRoom(ctx: EffectCtx): void {
 
 /** Render the current event screen, or null when the room is a stub (unknown /
  *  exhausted event id). Pure: build() must not roll or mutate. */
-export function buildEventScreen(ctx: EffectCtx): { summary: string; options: EventOption[] } | null {
+export function buildEventScreen(ctx: EffectCtx): EventScreen | null {
   const room = ctx.run.room;
   if (room?.kind !== "event" || room.eventId === null) return null;
   const def = ctx.bundle.events.get(room.eventId);

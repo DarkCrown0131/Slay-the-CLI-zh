@@ -59,6 +59,7 @@ import { potionText, potionLines, potionGlossary } from "../text/potiontext";
 import { powerText, powerRawText } from "../text/powertext";
 import { glossary, type Keyword } from "../text/keywords";
 import { CARD_TYPE_ACCENTS } from "../text/runlogic";
+import type { EventMatchKeepView } from "../text/runlogic";
 import { zhEventText } from "../text/zh-event";
 import { toAscii } from "../text/ascii";
 import { COMPENDIUM_CATEGORIES, RARITY_ZH, TYPE_ZH, compendiumCategory, compendiumEntries } from "../text/compendium";
@@ -286,6 +287,8 @@ export interface SimpleListScreen {
   /** body lines above the list (event summary, chest text...) */
   intro: string[];
   list: ListView;
+  /** Match and Keep's fixed 12-slot board and the claim / continue prompt */
+  matchKeep?: EventMatchKeepView;
 }
 
 export interface ShopCardView {
@@ -1380,6 +1383,47 @@ function buildEvent(g: GameState, room: Extract<RoomState, { kind: "event" }>, p
     const translated = zhEventText(text);
     return toAscii(zhEventContentNames(translated, bundle));
   };
+  if (view.matchKeep) {
+    const mk = view.matchKeep;
+    const opts = view.options;
+    const count = mk.phase === "flip" ? Math.min(opts.length, mk.promptI) : Math.min(opts.length, mk.promptI + 1);
+    let focusIdx: number;
+    if (mk.phase === "flip") {
+      focusIdx = focusI !== null && focusI >= 0 && focusI < count ? focusI : mk.defaultFocus;
+    } else {
+      focusIdx = mk.promptI;
+    }
+    focusIdx = Math.max(0, Math.min(focusIdx, count - 1));
+    const digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+    const items: ListItemView[] = opts.slice(0, count).map((opt, i) => {
+      let key = ".";
+      if (i < mk.promptI) {
+        if (mk.phase === "flip" && opt.enabled) {
+          if (focusIdx < 10) key = i < 10 ? digits[i]! : ".";
+          else if (i === 10) key = "1";
+          else if (i === 11) key = "2";
+        }
+      } else {
+        key = "1";
+      }
+      return {
+        key,
+        i,
+        label: localize(opt.label),
+        sub: null,
+        enabled: i < mk.promptI ? mk.phase === "flip" && opt.enabled : opt.enabled,
+        note: null,
+        action: cmd({ cmd: "eventOption", i }),
+      };
+    });
+    return {
+      kind: "event",
+      title: toAscii(title),
+      intro: [localize(view.summary)],
+      list: { items, page: 0, pages: 1, total: count, focusI: focusIdx },
+      matchKeep: mk,
+    };
+  }
   const items: RawItem[] = view.options.map((opt, i) => ({
     label: localize(opt.label),
     enabled: opt.enabled,
@@ -2801,13 +2845,26 @@ function overlayFocus(g: GameState, top: Overlay, overlay: OverlayView, bundle: 
 function listScreenFocus(
   g: GameState,
   room: RoomState,
-  screen: { list: ListView },
+  screen: { list: ListView; matchKeep?: EventMatchKeepView },
   bundle: ContentBundle,
   accent: string,
 ): FocusInfo {
   const count = screen.list.total;
   const idx = screen.list.focusI;
   if (idx === null) return { count, idx: null, tooltip: null };
+  if (room.kind === "event" && screen.matchKeep) {
+    const mk = screen.matchKeep;
+    if (mk.phase === "claim" && idx === mk.promptI && mk.reward) {
+      return {
+        count,
+        idx,
+        tooltip: tipCard(bundle, mk.reward.defId, mk.reward.upgrades, mk.reward.cost),
+      };
+    }
+    // Match and Keep has no generic Esc-to-clear hint; let INFO name the row
+    // under the cursor the way it does on every other list screen.
+    return { count, idx, tooltip: tipChoiceItem(screen.list, idx, accent) };
+  }
   // richer than the inline squeeze for the typed rooms
   if (room.kind === "shop") {
     const shop = room.shop;
@@ -2961,6 +3018,13 @@ function hintFor(
     case "treasure":
     case "event": {
       const s = view.screen as SimpleListScreen;
+      if (s.kind === "event" && s.matchKeep) {
+        const mk = s.matchKeep;
+        if (mk.phase === "claim") return "[1/Enter] 领取  [q] 退出";
+        if (mk.phase === "continue") return "[1/Enter] 继续  [q] 退出";
+        const digits = (s.list.focusI ?? mk.defaultFocus) < 10 ? "1-0" : "1-2";
+        return `[方向键] 选择  [${digits}/Enter] 翻开  [d/r/p] 牌组  [q] 退出`;
+      }
       const paging = s.list.pages > 1 ? "  [n/b] 翻页" : "";
       return `[1-9] 选择${paging}  [d/r/p] 牌组/遗物/药水  [m] 地图  [q] 退出`;
     }

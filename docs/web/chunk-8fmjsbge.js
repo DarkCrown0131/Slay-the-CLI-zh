@@ -22073,30 +22073,38 @@ var matchAndKeep = {
     const board = new Array(12).fill(0);
     for (let i = 0;i < 12; i++)
       board[i % 3 * 4 + i % 4] = indices[i];
-    Object.assign(dataOf(ctx), { cards, board, matched: new Array(12).fill(false), attempts: 0, first: null, last: null });
+    Object.assign(dataOf(ctx), {
+      cards,
+      board,
+      matched: new Array(12).fill(false),
+      attempts: 0,
+      first: null,
+      pending: null
+    });
   },
   build: (ctx) => {
     const d = mkData(peekData(ctx));
-    const last = d.last ?? null;
+    const pending = d.pending ?? null;
+    const phase = pending === null ? "flip" : d.board[pending[0]] === d.board[pending[1]] ? "claim" : "continue";
     const name = (slot) => {
       const id = d.cards?.[d.board?.[slot] ?? 0] ?? null;
       return id ? ctx.bundle.cards.get(id)?.name ?? id : "空";
     };
+    const pendingReward = phase === "claim" && pending !== null ? d.cards[d.board[pending[0]]] ?? null : null;
     const options = [];
     for (let slot = 0;slot < 12; slot++) {
       let label;
       if (d.matched?.[slot])
-        label = `已配对：第 ${slot + 1} 张牌 ${name(slot)}`;
-      else if (d.first === slot)
-        label = `已翻开：第 ${slot + 1} 张牌 ${name(slot)}`;
-      else if (last?.includes(slot))
-        label = `翻开第 ${slot + 1} 张牌（上次是 ${name(slot)}）`;
+        label = `第 ${slot + 1} 张牌  已配对：${name(slot)}`;
+      else if (pending?.includes(slot) || d.first === slot)
+        label = `第 ${slot + 1} 张牌  已翻开：${name(slot)}`;
       else
-        label = `翻开第 ${slot + 1} 张牌`;
+        label = `第 ${slot + 1} 张牌  未翻开`;
       options.push(option(label, (c) => {
         const dd = mkData(dataOf(c));
+        if (dd.pending)
+          return;
         if (dd.first === null) {
-          dd.last = null;
           dd.first = slot;
           return;
         }
@@ -22106,36 +22114,53 @@ var matchAndKeep = {
         const idA = dd.cards[dd.board[a]];
         const idB = dd.cards[dd.board[slot]];
         c.emit("eventReveal", { slots: [a, slot], cards: [idA, idB] });
-        if (dd.board[a] === dd.board[slot]) {
-          dd.matched[a] = true;
-          dd.matched[slot] = true;
-          dd.last = null;
-          if (idA)
-            obtainCard(c, idA);
-        } else {
-          dd.last = [a, slot];
-        }
-        if (dd.attempts >= MATCH_KEEP_ATTEMPTS || dd.matched.every((m) => m))
-          endEvent(c);
+        dd.pending = [a, slot];
       }, (c) => {
         const dd = mkData(peekData(c));
-        return !dd.matched?.[slot] && dd.first !== slot && (dd.attempts ?? MATCH_KEEP_ATTEMPTS) < MATCH_KEEP_ATTEMPTS;
+        return !dd.pending && !dd.matched?.[slot] && dd.first !== slot && (dd.attempts ?? MATCH_KEEP_ATTEMPTS) < MATCH_KEEP_ATTEMPTS;
       }));
+    }
+    if (pending !== null) {
+      const [a, b] = pending;
+      const id = phase === "claim" ? pendingReward : null;
+      options.push(option(id ? name(a) : "继续", (c) => {
+        const dd = mkData(dataOf(c));
+        const pair = dd.pending;
+        if (!pair)
+          return;
+        const [p, q] = pair;
+        if (dd.board[p] === dd.board[q]) {
+          dd.matched[p] = true;
+          dd.matched[q] = true;
+          const reward = dd.cards[dd.board[p]];
+          if (reward)
+            obtainCard(c, reward);
+        }
+        dd.pending = null;
+        if (dd.attempts >= MATCH_KEEP_ATTEMPTS || dd.matched.every((m) => m))
+          endEvent(c);
+      }, () => true));
     }
     const remaining = Math.max(0, MATCH_KEEP_ATTEMPTS - (d.attempts ?? 0));
     const pairs = d.matched.filter(Boolean).length / 2;
+    const defaultFocus = pending !== null ? 12 : d.first ?? d.matched.findIndex((m) => !m);
+    if (defaultFocus < 0)
+      throw new Error("Match and Keep has no available slot");
     const lines = [
       "12 张牌的记忆游戏：五次翻牌机会，配对成功的牌加入你的牌组（含诅咒）。",
-      `已配对 ${pairs} 对，还剩 ${remaining} 次机会。`
+      `已配对 ${pairs} 对。`,
+      `你还有 ${remaining} 次机会`
     ];
-    if (d.first !== null)
-      lines.push(`已翻开第 ${d.first + 1} 张牌：${name(d.first)}，再选一张。`);
-    else if (last)
-      lines.push(`上次翻的是第 ${last[0] + 1} 张 ${name(last[0])} 和第 ${last[1] + 1} 张 ${name(last[1])}，未配对。`);
     return {
       summary: lines.join(`
 `),
-      options
+      options,
+      matchKeep: {
+        phase,
+        defaultFocus,
+        remaining,
+        reward: pendingReward ? { defId: pendingReward, upgrades: 0 } : null
+      }
     };
   }
 };
@@ -23458,8056 +23483,6 @@ function renderTooltip(tip, width, height, theme, toast = null) {
   while (out.length < height)
     out.push("");
   return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/text/zh-names.ts
-var CARD_ZH = {
-  ACCURACY: "精准",
-  ACROBATICS: "杂技",
-  ADRENALINE: "肾上腺素",
-  AFTER_IMAGE: "余像",
-  AGGREGATE: "汇集",
-  ALCHEMIZE: "炼制药水",
-  ALL_FOR_ONE: "万物一心",
-  ALL_OUT_ATTACK: "全力攻击",
-  ALPHA: "阿尔法",
-  AMPLIFY: "增幅",
-  ANGER: "愤怒",
-  APOTHEOSIS: "神化",
-  APPARITION: "灵体",
-  ARMAMENTS: "武装",
-  ASCENDERS_BANE: "进阶之灾",
-  AUTO_SHIELDS: "自动护盾",
-  A_THOUSAND_CUTS: "凌迟",
-  BACKFLIP: "后空翻",
-  BACKSTAB: "背刺",
-  BALL_LIGHTNING: "球状闪电",
-  BANDAGE_UP: "包扎",
-  BANE: "灾祸",
-  BARRAGE: "弹幕齐射",
-  BARRICADE: "壁垒",
-  BASH: "痛击",
-  BATTLE_HYMN: "战歌",
-  BATTLE_TRANCE: "战斗专注",
-  BEAM_CELL: "光束射线",
-  BECOME_ALMIGHTY: "力大无穷",
-  BERSERK: "狂暴",
-  BETA: "贝塔",
-  BIASED_COGNITION: "偏差认知",
-  BITE: "噬咬",
-  BLADE_DANCE: "刀刃之舞",
-  BLASPHEMY: "渎神",
-  BLIND: "致盲",
-  BLIZZARD: "暴雪",
-  BLOODLETTING: "放血",
-  BLOOD_FOR_BLOOD: "以血还血",
-  BLUDGEON: "重锤",
-  BLUR: "残影",
-  BODY_SLAM: "全身撞击",
-  BOOT_SEQUENCE: "启动流程",
-  BOUNCING_FLASK: "弹跳药瓶",
-  BOWLING_BASH: "碰撞连击",
-  BRILLIANCE: "光辉",
-  BRUTALITY: "残暴",
-  BUFFER: "缓冲",
-  BULLET_TIME: "子弹时间",
-  BULLSEYE: "瞄准靶心",
-  BURN: "灼伤",
-  BURNING_PACT: "燃烧契约",
-  BURST: "爆发",
-  CALCULATED_GAMBLE: "计算下注",
-  CALTROPS: "铁蒺藜",
-  CAPACITOR: "扩容",
-  CARNAGE: "残杀",
-  CARVE_REALITY: "改造现实",
-  CATALYST: "催化剂",
-  CHAOS: "混沌",
-  CHARGE_BATTERY: "充电",
-  CHILL: "冰寒",
-  CHOKE: "勒脖",
-  CHRYSALIS: "结茧",
-  CLASH: "交锋",
-  CLAW: "爪击",
-  CLEAVE: "顺劈斩",
-  CLOAK_AND_DAGGER: "斗篷与匕首",
-  CLOTHESLINE: "金刚臂",
-  CLUMSY: "笨拙",
-  COLD_SNAP: "寒流",
-  COLLECT: "收集",
-  COMBUST: "自燃",
-  COMPILE_DRIVER: "编译冲击",
-  CONCENTRATE: "全神贯注",
-  CONCLUDE: "结末",
-  CONJURE_BLADE: "聚能成刃",
-  CONSECRATE: "供奉",
-  CONSUME: "耗尽",
-  COOLHEADED: "冷静头脑",
-  CORE_SURGE: "核心电涌",
-  CORPSE_EXPLOSION: "尸爆术",
-  CORRUPTION: "腐化",
-  CREATIVE_AI: "创造性AI",
-  CRESCENDO: "渐强",
-  CRIPPLING_CLOUD: "致残毒云",
-  CRUSH_JOINTS: "粉碎关节",
-  CURSE_OF_THE_BELL: "铃铛的诅咒",
-  CUT_THROUGH_FATE: "斩破命运",
-  DAGGER_SPRAY: "匕首雨",
-  DAGGER_THROW: "投掷匕首",
-  DARKNESS: "漆黑",
-  DARK_EMBRACE: "黑暗之拥",
-  DARK_SHACKLES: "黑暗镣铐",
-  DASH: "冲刺",
-  DAZED: "晕眩",
-  DEADLY_POISON: "致命毒药",
-  DECAY: "腐朽",
-  DECEIVE_REALITY: "欺瞒现实",
-  DEEP_BREATH: "深呼吸",
-  DEFEND_BLUE: "防御",
-  DEFEND_GREEN: "防御",
-  DEFEND_PURPLE: "防御",
-  DEFEND_RED: "防御",
-  DEFLECT: "偏折",
-  DEFRAGMENT: "碎片整理",
-  DEMON_FORM: "恶魔形态",
-  DEUS_EX_MACHINA: "机械降神",
-  DEVA_FORM: "天人形态",
-  DEVOTION: "虔信",
-  DIE_DIE_DIE: "死吧死吧死吧",
-  DISARM: "缴械",
-  DISCOVERY: "发现",
-  DISTRACTION: "声东击西",
-  DODGE_AND_ROLL: "闪躲翻滚",
-  DOOM_AND_GLOOM: "愁云惨淡",
-  DOPPELGANGER: "双重存在",
-  DOUBLE_ENERGY: "双倍能量",
-  DOUBLE_TAP: "双发",
-  DOUBT: "疑虑",
-  DRAMATIC_ENTRANCE: "闪亮登场",
-  DROPKICK: "飞身踢",
-  DUALCAST: "双重释放",
-  DUAL_WIELD: "双持",
-  ECHO_FORM: "回响形态",
-  ELECTRODYNAMICS: "电动力学",
-  EMPTY_BODY: "化体为空",
-  EMPTY_FIST: "化拳为空",
-  EMPTY_MIND: "化智为空",
-  ENDLESS_AGONY: "无尽苦痛",
-  ENLIGHTENMENT: "开悟",
-  ENTRENCH: "巩固",
-  ENVENOM: "涂毒",
-  EQUILIBRIUM: "均衡",
-  ERUPTION: "暴怒",
-  ESCAPE_PLAN: "逃脱计划",
-  ESTABLISHMENT: "确立基础",
-  EVALUATE: "评估",
-  EVISCERATE: "内脏切除",
-  EVOLVE: "进化",
-  EXHUME: "发掘",
-  EXPERTISE: "独门技术",
-  EXPUNGER: "灭除之刃",
-  FAME_AND_FORTUNE: "名利双收",
-  FASTING: "斋戒",
-  FEAR_NO_EVIL: "不惧妖邪",
-  FEED: "狂宴",
-  FEEL_NO_PAIN: "无惧疼痛",
-  FIEND_FIRE: "恶魔之焰",
-  FINESSE: "妙计",
-  FINISHER: "终结技",
-  FIRE_BREATHING: "火焰吐息",
-  FISSION: "裂变",
-  FLAME_BARRIER: "火焰屏障",
-  FLASH_OF_STEEL: "亮剑",
-  FLECHETTES: "飞镖",
-  FLEX: "活动肌肉",
-  FLURRY_OF_BLOWS: "疾风连击",
-  FLYING_KNEE: "飞膝",
-  FLYING_SLEEVES: "流云飞袖",
-  FOLLOW_UP: "追击",
-  FOOTWORK: "灵动步法",
-  FORCE_FIELD: "力场",
-  FOREIGN_INFLUENCE: "他山之石",
-  FORESIGHT: "先见之明",
-  FORETHOUGHT: "预谋",
-  FTL: "超越光速",
-  FUSION: "聚变",
-  GENETIC_ALGORITHM: "遗传算法",
-  GHOSTLY_ARMOR: "幽灵铠甲",
-  GLACIER: "冰川",
-  GLASS_KNIFE: "玻璃刀刃",
-  GOOD_INSTINCTS: "优秀直觉",
-  GO_FOR_THE_EYES: "眼部攻击",
-  GRAND_FINALE: "华丽收场",
-  HALT: "停顿",
-  HAND_OF_GREED: "贪婪之手",
-  HAVOC: "破灭",
-  HEADBUTT: "头槌",
-  HEATSINKS: "散热片",
-  HEAVY_BLADE: "重刃",
-  HEEL_HOOK: "足跟勾",
-  HELLO_WORLD: "你好，世界",
-  HEMOKINESIS: "御血术",
-  HOLOGRAM: "全息影像",
-  HYPERBEAM: "超能光束",
-  IMMOLATE: "燔祭",
-  IMPATIENCE: "急躁",
-  IMPERVIOUS: "岿然不动",
-  INDIGNATION: "义愤填膺",
-  INFERNAL_BLADE: "地狱之刃",
-  INFINITE_BLADES: "无限刀刃",
-  INFLAME: "燃烧",
-  INJURY: "受伤",
-  INNER_PEACE: "内心宁静",
-  INSIGHT: "洞见",
-  INTIMIDATE: "威吓",
-  IRON_WAVE: "铁斩波",
-  JACK_OF_ALL_TRADES: "花样百出",
-  JAX: "J.A.X.",
-  JUDGMENT: "审判",
-  JUGGERNAUT: "势不可当",
-  JUST_LUCKY: "幸运一击",
-  LEAP: "飞跃",
-  LEG_SWEEP: "扫腿",
-  LESSON_LEARNED: "勤学精进",
-  LIKE_WATER: "如水",
-  LIMIT_BREAK: "突破极限",
-  LIVE_FOREVER: "永生不死",
-  LOOP: "循环",
-  MACHINE_LEARNING: "机器学习",
-  MADNESS: "疯狂",
-  MAGNETISM: "磁力",
-  MALAISE: "萎靡",
-  MASTERFUL_STAB: "精巧刺击",
-  MASTER_OF_STRATEGY: "战略大师",
-  MASTER_REALITY: "操控现实",
-  MAYHEM: "乱战",
-  MEDITATE: "冥想",
-  MELTER: "熔化",
-  MENTAL_FORTRESS: "心灵堡垒",
-  METALLICIZE: "金属化",
-  METAMORPHOSIS: "羽化",
-  METEOR_STRIKE: "陨石打击",
-  MIND_BLAST: "心灵震慑",
-  MIRACLE: "奇迹",
-  MULTI_CAST: "多重释放",
-  NECRONOMICURSE: "死灵诅咒",
-  NEUTRALIZE: "中和",
-  NIGHTMARE: "夜魇",
-  NIRVANA: "涅槃",
-  NORMALITY: "凡庸",
-  NOXIOUS_FUMES: "毒雾",
-  OFFERING: "祭品",
-  OMEGA: "欧米伽",
-  OMNISCIENCE: "通晓万物",
-  OUTMANEUVER: "抢占先机",
-  OVERCLOCK: "超频",
-  PAIN: "疼痛",
-  PANACEA: "万能药",
-  PANACHE: "神气制胜",
-  PANIC_BUTTON: "应急按钮",
-  PARASITE: "寄生",
-  PERFECTED_STRIKE: "完美打击",
-  PERSEVERANCE: "坚韧",
-  PHANTASMAL_KILLER: "幻影杀手",
-  PIERCING_WAIL: "尖啸",
-  POISONED_STAB: "带毒刺击",
-  POMMEL_STRIKE: "剑柄打击",
-  POWER_THROUGH: "硬撑",
-  PRAY: "祈祷",
-  PREDATOR: "猎杀者",
-  PREPARED: "早有准备",
-  PRESSURE_POINTS: "点穴",
-  PRIDE: "傲慢",
-  PROSTRATE: "五体投地",
-  PROTECT: "护身",
-  PUMMEL: "连续拳",
-  PURITY: "净化",
-  QUICK_SLASH: "快斩",
-  RAGE: "狂怒",
-  RAGNAROK: "诸神之黄昏",
-  RAINBOW: "彩虹",
-  RAMPAGE: "暴走",
-  REACH_HEAVEN: "立地升天",
-  REAPER: "死亡收割",
-  REBOOT: "重启",
-  REBOUND: "弹回",
-  RECKLESS_CHARGE: "无谋冲锋",
-  RECURSION: "递归",
-  RECYCLE: "回收",
-  REFLEX: "本能反应",
-  REGRET: "悔恨",
-  REINFORCED_BODY: "硬化机体",
-  REPROGRAM: "重编程",
-  RIDDLE_WITH_HOLES: "千穿百刺",
-  RIP_AND_TEAR: "狂乱撕扯",
-  RITUAL_DAGGER: "仪式匕首",
-  RUPTURE: "撕裂",
-  RUSHDOWN: "猛虎下山",
-  SADISTIC_NATURE: "残虐天性",
-  SAFETY: "平安",
-  SANCTITY: "圣洁",
-  SANDS_OF_TIME: "时之沙",
-  SASH_WHIP: "腰带抽打",
-  SCRAPE: "刮削",
-  SCRAWL: "潦草急就",
-  SEARING_BLOW: "灼热攻击",
-  SECOND_WIND: "重振精神",
-  SECRET_TECHNIQUE: "秘密技法",
-  SECRET_WEAPON: "秘密武器",
-  SEEING_RED: "盛怒",
-  SEEK: "搜寻",
-  SELF_REPAIR: "自我修复",
-  SENTINEL: "哨卫",
-  SETUP: "部署",
-  SEVER_SOUL: "断魂斩",
-  SHAME: "羞耻",
-  SHIV: "小刀",
-  SHOCKWAVE: "震荡波",
-  SHRUG_IT_OFF: "耸肩无视",
-  SIGNATURE_MOVE: "招牌技",
-  SIMMERING_FURY: "怒火中烧",
-  SKEWER: "串刺",
-  SKIM: "快速检索",
-  SLICE: "切割",
-  SLIMED: "黏液",
-  SMITE: "惩恶",
-  SNEAKY_STRIKE: "隐秘打击",
-  SPIRIT_SHIELD: "精神护盾",
-  SPOT_WEAKNESS: "观察弱点",
-  STACK: "堆栈",
-  STATIC_DISCHARGE: "静电释放",
-  STEAM_BARRIER: "蒸汽护壁",
-  STORM: "雷暴",
-  STORM_OF_STEEL: "钢铁风暴",
-  STREAMLINE: "精简改良",
-  STRIKE_BLUE: "打击",
-  STRIKE_GREEN: "打击",
-  STRIKE_PURPLE: "打击",
-  STRIKE_RED: "打击",
-  STUDY: "研习",
-  SUCKER_PUNCH: "突然一拳",
-  SUNDER: "分离",
-  SURVIVOR: "生存者",
-  SWEEPING_BEAM: "扫荡射线",
-  SWIFT_STRIKE: "迅捷打击",
-  SWIVEL: "旋身",
-  SWORD_BOOMERANG: "飞剑回旋镖",
-  TACTICIAN: "战术大师",
-  TALK_TO_THE_HAND: "以手拒之",
-  TANTRUM: "发泄",
-  TEMPEST: "暴风雨",
-  TERROR: "恐怖",
-  THE_BOMB: "炸弹",
-  THINKING_AHEAD: "深谋远虑",
-  THIRD_EYE: "天眼",
-  THROUGH_VIOLENCE: "以暴易暴",
-  THUNDERCLAP: "闪电霹雳",
-  THUNDER_STRIKE: "雷霆打击",
-  TOOLS_OF_THE_TRADE: "必备工具",
-  TRANQUILITY: "安宁",
-  TRANSMUTATION: "转化",
-  TRIP: "绊倒",
-  TRUE_GRIT: "坚毅",
-  TURBO: "内核加速",
-  TWIN_STRIKE: "双重打击",
-  UNLOAD: "乾坤一掷",
-  UPPERCUT: "上勾拳",
-  VAULT: "腾跃",
-  VIGILANCE: "警惕",
-  VIOLENCE: "暴力",
-  VOID: "虚空",
-  WALLOP: "当头棒喝",
-  WARCRY: "战吼",
-  WAVE_OF_THE_HAND: "摆手",
-  WEAVE: "迂回",
-  WELL_LAID_PLANS: "计划妥当",
-  WHEEL_KICK: "回环踢",
-  WHIRLWIND: "旋风斩",
-  WHITE_NOISE: "白噪声",
-  WILD_STRIKE: "狂野打击",
-  WINDMILL_STRIKE: "旋转打击",
-  WISH: "许愿",
-  WORSHIP: "敬拜",
-  WOUND: "伤口",
-  WRAITH_FORM: "幽魂形态",
-  WREATH_OF_FLAME: "火焰纹",
-  WRITHE: "苦恼",
-  ZAP: "电击"
-};
-var RELIC_ZH = {
-  AKABEKO: "赤牛",
-  ANCHOR: "锚",
-  ANCIENT_TEA_SET: "古茶具套装",
-  ART_OF_WAR: "孙子兵法",
-  ASTROLABE: "星盘",
-  BAG_OF_MARBLES: "弹珠袋",
-  BAG_OF_PREPARATION: "准备背包",
-  BIRD_FACED_URN: "鸟面瓮",
-  BLACK_BLOOD: "黑暗之血",
-  BLACK_STAR: "黑星",
-  BLOODY_IDOL: "鲜血神像",
-  BLOOD_VIAL: "小血瓶",
-  BLUE_CANDLE: "蓝蜡烛",
-  BOTTLED_FLAME: "瓶装火焰",
-  BOTTLED_LIGHTNING: "瓶装闪电",
-  BOTTLED_TORNADO: "瓶装旋风",
-  BRIMSTONE: "硫磺",
-  BRONZE_SCALES: "铜制鳞片",
-  BURNING_BLOOD: "燃烧之血",
-  BUSTED_CROWN: "破碎金冠",
-  CALIPERS: "外卡钳",
-  CALLING_BELL: "召唤铃铛",
-  CAPTAINS_WHEEL: "舵盘",
-  CAULDRON: "大锅",
-  CENTENNIAL_PUZZLE: "百年积木",
-  CERAMIC_FISH: "陶瓷小鱼",
-  CHAMPION_BELT: "冠军腰带",
-  CHARONS_ASHES: "卡戎之灰",
-  CHEMICAL_X: "化学物X",
-  CIRCLET: "头环",
-  CLOAK_CLASP: "斗篷扣",
-  CLOCKWORK_SOUVENIR: "齿轮工艺品",
-  COFFEE_DRIPPER: "咖啡滤杯",
-  CRACKED_CORE: "破损核心",
-  CULTIST_HEADPIECE: "邪教徒头套",
-  CURSED_KEY: "诅咒钥匙",
-  DAMARU: "手摇鼓",
-  DARKSTONE_PERIAPT: "黑石护符",
-  DATA_DISK: "数据磁盘",
-  DEAD_BRANCH: "枯木树枝",
-  DISCERNING_MONOCLE: "鉴识单片眼镜",
-  DOLLYS_MIRROR: "多利之镜",
-  DREAM_CATCHER: "捕梦网",
-  DUALITY: "两仪",
-  DU_VU_DOLL: "毒巫娃娃",
-  ECTOPLASM: "灵体外质",
-  EMOTION_CHIP: "情感芯片",
-  EMPTY_CAGE: "空鸟笼",
-  ENCHIRIDION: "英雄宝典",
-  ETERNAL_FEATHER: "永恒羽毛",
-  FACE_OF_CLERIC: "牧师的脸",
-  FASTING: "斋戒",
-  FOSSILIZED_HELIX: "螺类化石",
-  FROZEN_CORE: "冻结核心",
-  FROZEN_EGG: "冻结之蛋",
-  FROZEN_EYE: "冻结之眼",
-  FUSION_HAMMER: "融合之锤",
-  GAMBLING_CHIP: "赌博筹码",
-  GINGER: "生姜",
-  GIRYA: "壶铃",
-  GOLDEN_EYE: "黄金眼",
-  GOLDEN_IDOL: "金神像",
-  GOLD_PLATED_CABLES: "镀金缆线",
-  GREMLIN_HORN: "地精之角",
-  GREMLIN_VISAGE: "地精容貌",
-  HAND_DRILL: "手钻",
-  HAPPY_FLOWER: "开心小花",
-  HOLY_WATER: "圣水",
-  HORN_CLEAT: "船夹板",
-  HOVERING_KITE: "悬浮风筝",
-  ICE_CREAM: "冰淇淋",
-  INCENSE_BURNER: "香炉",
-  INK_BOTTLE: "墨水瓶",
-  INSERTER: "机械臂",
-  JUZU_BRACELET: "佛珠手链",
-  KUNAI: "苦无",
-  LANTERN: "灯笼",
-  LEES_WAFFLE: "李家华夫饼",
-  LETTER_OPENER: "开信刀",
-  LIZARD_TAIL: "蜥蜴尾巴",
-  MAGIC_FLOWER: "魔法花",
-  MANGO: "芒果",
-  MARK_OF_PAIN: "痛楚印记",
-  MARK_OF_THE_BLOOM: "绽放印记",
-  MATRYOSHKA: "套娃",
-  MAW_BANK: "巨口储蓄罐",
-  MEAL_TICKET: "餐券",
-  MEAT_ON_THE_BONE: "带骨肉",
-  MEDICAL_KIT: "医药箱",
-  MELANGE: "美琅脂",
-  MEMBERSHIP_CARD: "会员卡",
-  MERCURY_HOURGLASS: "水银沙漏",
-  MOLTEN_EGG: "熔火之蛋",
-  MUMMIFIED_HAND: "干瘪之手",
-  MUTAGENIC_STRENGTH: "突变之力",
-  NECRONOMICON: "死灵之书",
-  NEOWS_LAMENT: "涅奥的悲恸",
-  NILRYS_CODEX: "尼利的宝典",
-  NINJA_SCROLL: "忍术卷轴",
-  NIRVANA: "涅槃",
-  NLOTHS_GIFT: "恩洛斯的礼物",
-  NLOTHS_HUNGRY_FACE: "恩洛斯的饥饿的脸",
-  NUCLEAR_BATTERY: "核能电池",
-  NUNCHAKU: "双节棍",
-  ODDLY_SMOOTH_STONE: "意外光滑的石头",
-  ODD_MUSHROOM: "奇怪蘑菇",
-  OLD_COIN: "古钱币",
-  OMAMORI: "御守",
-  ORANGE_PELLETS: "橙色药丸",
-  ORICHALCUM: "奥利哈钢",
-  ORNAMENTAL_FAN: "精致折扇",
-  ORRERY: "星系仪",
-  PANDORAS_BOX: "潘多拉的魔盒",
-  PANTOGRAPH: "缩放仪",
-  PAPER_KRANE: "纸鹤",
-  PAPER_PHROG: "纸蛙",
-  PEACE_PIPE: "宁静烟斗",
-  PEAR: "梨子",
-  PEN_NIB: "钢笔尖",
-  PHILOSOPHERS_STONE: "贤者之石",
-  POCKETWATCH: "怀表",
-  POTION_BELT: "药水腰带",
-  PRAYER_WHEEL: "转经轮",
-  PRESERVED_INSECT: "昆虫标本",
-  PRISMATIC_SHARD: "棱镜碎片",
-  PURE_WATER: "至纯之水",
-  QUESTION_CARD: "问号牌",
-  RED_CIRCLET: "红头环",
-  RED_MASK: "红面具",
-  RED_SKULL: "红头骨",
-  REGAL_PILLOW: "皇家枕头",
-  RING_OF_THE_SERPENT: "长蛇戒指",
-  RING_OF_THE_SNAKE: "蛇之戒指",
-  RUNIC_CAPACITOR: "符文电容器",
-  RUNIC_CUBE: "符文立方体",
-  RUNIC_DOME: "符文圆顶",
-  RUNIC_PYRAMID: "符文金字塔",
-  SACRED_BARK: "神圣树皮",
-  SELF_FORMING_CLAY: "自成型黏土",
-  SHOVEL: "铲子",
-  SHURIKEN: "手里剑",
-  SINGING_BOWL: "颂钵",
-  SLAVERS_COLLAR: "奴隶贩子颈环",
-  SLING_OF_COURAGE: "勇气投石索",
-  SMILING_MASK: "微笑面具",
-  SNECKO_EYE: "异蛇之眼",
-  SNECKO_SKULL: "异蛇头骨",
-  SOZU: "添水",
-  SPIRIT_POOP: "精灵便便",
-  SSSERPENT_HEAD: "蛇的头",
-  STONE_CALENDAR: "历石",
-  STRANGE_SPOON: "奇怪的勺子",
-  STRAWBERRY: "草莓",
-  STRIKE_DUMMY: "打击木偶",
-  SUNDIAL: "日晷",
-  SYMBIOTIC_VIRUS: "共生病毒",
-  TEARDROP_LOCKET: "泪滴吊坠盒",
-  THE_ABACUS: "算盘",
-  THE_BOOT: "发条靴",
-  THE_COURIER: "送货员",
-  THE_SPECIMEN: "生物样本",
-  THREAD_AND_NEEDLE: "针线",
-  TINGSHA: "铜钹",
-  TINY_CHEST: "小宝箱",
-  TINY_HOUSE: "小屋子",
-  TOOLBOX: "工具箱",
-  TORII: "鸟居",
-  TOUGH_BANDAGES: "结实绷带",
-  TOXIC_EGG: "毒素之蛋",
-  TOY_ORNITHOPTER: "玩具扑翼飞机",
-  TUNGSTEN_ROD: "钨合金棍",
-  TURNIP: "萝卜",
-  TWISTED_FUNNEL: "扭曲漏斗",
-  UNCEASING_TOP: "不休陀螺",
-  VAJRA: "金刚杵",
-  VELVET_CHOKER: "天鹅绒颈圈",
-  VIOLET_LOTUS: "紫色莲花",
-  WARPED_TONGS: "弯曲铁钳",
-  WAR_PAINT: "战纹涂料",
-  WHETSTONE: "磨刀石",
-  WHITE_BEAST_STATUE: "白兽雕像",
-  WING_BOOTS: "羽翼之靴",
-  WRIST_BLADE: "袖剑"
-};
-var POTION_ZH = {
-  AMBROSIA: "仙馔密酒",
-  ANCIENT_POTION: "先古药水",
-  ATTACK_POTION: "攻击药水",
-  BLESSING_OF_THE_FORGE: "熔炉的祝福",
-  BLOCK_POTION: "格挡药水",
-  BLOOD_POTION: "鲜血药水",
-  BOTTLED_MIRACLE: "瓶装奇迹",
-  COLORLESS_POTION: "无色药水",
-  CULTIST_POTION: "邪教徒药水",
-  CUNNING_POTION: "狡诈药水",
-  DEXTERITY_POTION: "敏捷药水",
-  DISTILLED_CHAOS: "精炼混沌",
-  DUPLICATION_POTION: "复制药水",
-  ELIXIR: "万灵药水",
-  ELIXIR_POTION: "不死药",
-  ENERGY_POTION: "能量药水",
-  ENTROPIC_BREW: "混沌药水",
-  ESSENCE_OF_DARKNESS: "暗之精华",
-  ESSENCE_OF_STEEL: "钢之精华",
-  EXPLOSIVE_POTION: "爆炸药水",
-  FAIRY_POTION: "瓶中精灵",
-  FEAR_POTION: "恐惧药水",
-  FIRE_POTION: "火焰药水",
-  FLEX_POTION: "类固醇药水",
-  FOCUS_POTION: "集中药水",
-  FRUIT_JUICE: "果汁",
-  GAMBLERS_BREW: "赌徒特酿",
-  GHOST_IN_A_JAR: "罐装幽灵",
-  HEART_OF_IRON: "铁之心",
-  LIQUID_BRONZE: "流动铜液",
-  LIQUID_MEMORIES: "液态记忆",
-  POISON_POTION: "毒药水",
-  POTION_OF_CAPACITY: "扩容药水",
-  POWER_POTION: "能力药水",
-  REGEN_POTION: "再生药水",
-  SKILL_POTION: "技能药水",
-  SMOKE_BOMB: "烟雾弹",
-  SNECKO_OIL: "异蛇之油",
-  SPEED_POTION: "速度药水",
-  STANCE_POTION: "姿态药水",
-  STRENGTH_POTION: "力量药水",
-  SWIFT_POTION: "迅捷药水",
-  WEAK_POTION: "虚弱药水"
-};
-var POWER_ZH = {
-  ACCURACY: "精准",
-  AFTER_IMAGE: "余像",
-  AMPLIFY: "增幅",
-  ANGRY: "生气",
-  ARTIFACT: "人工制品",
-  ASLEEP: "沉睡",
-  ATTACK_BURN: "攻击烧毁",
-  BACK_ATTACK: "后方攻击",
-  BARRICADE: "壁垒",
-  BATTLE_HYMN: "战歌",
-  BEAT_OF_DEATH: "死亡律动",
-  BERSERK: "狂暴",
-  BIAS: "偏差",
-  BLASPHEMER: "亵渎者",
-  BLOCK_RETURN: "格挡返还",
-  BLUR: "残影",
-  BRUTALITY: "残暴",
-  BUFFER: "缓冲",
-  BURST: "爆发",
-  CANNOT_CHANGE_STANCE: "不能改变姿态",
-  CHOKED: "勒脖",
-  COLLECT: "收集",
-  COMBUST: "自燃",
-  CONFUSED: "混乱",
-  CONSERVE: "保留",
-  CONSTRICTED: "缠绕",
-  CORPSE_EXPLOSION: "尸爆术",
-  CORRUPTION: "腐化",
-  CREATIVE_AI: "创造性AI",
-  CURIOSITY: "好奇",
-  CURL_UP: "蜷身",
-  DARK_EMBRACE: "黑暗之拥",
-  DEMON_FORM: "恶魔形态",
-  DEVA: "提婆",
-  DEVOTION: "虔诚",
-  DEXTERITY: "敏捷",
-  DOUBLE_DAMAGE: "双倍伤害",
-  DOUBLE_TAP: "双发",
-  DRAW: "抽牌",
-  DRAW_CARD_NEXT_TURN: "下回合抽牌",
-  DRAW_REDUCTION: "抽牌变少",
-  DUPLICATION: "复制",
-  ECHO_FORM: "回响形态",
-  ELECTRO: "电动力学",
-  ENERGIZED: "能量提升",
-  ENRAGE: "激怒",
-  ENTANGLED: "缠身",
-  ENVENOM: "涂毒",
-  EQUILIBRIUM: "均衡",
-  ESTABLISHMENT: "确立基础",
-  EVOLVE: "进化",
-  EXPLOSIVE: "爆炸",
-  FADING: "消逝",
-  FASTING: "斋戒",
-  FEEL_NO_PAIN: "无惧疼痛",
-  FIRE_BREATHING: "火焰吐息",
-  FLAME_BARRIER: "火焰屏障",
-  FLIGHT: "飞行",
-  FOCUS: "集中",
-  FORESIGHT: "先见之明",
-  FRAIL: "脆弱",
-  FREE_ATTACK_POWER: "免费攻击",
-  GENERIC_STRENGTH_UP: "镣铐",
-  GROWTH: "成长",
-  HEATSINK: "散热",
-  HELLO_WORLD: "你好",
-  HEX: "邪咒",
-  INFINITE_BLADES: "无限刀刃",
-  INTANGIBLE: "无实体",
-  INVINCIBLE: "坚不可摧",
-  JUGGERNAUT: "势不可当",
-  LIFE_LINK: "生命链接",
-  LIGHTNING_MASTERY: "闪电精通",
-  LIKE_WATER: "如水",
-  LIVE_FOREVER: "永生",
-  LOCK_ON: "跟踪锁定",
-  LOOP: "循环",
-  LOSE_DEXTERITY: "敏捷降低",
-  LOSE_STRENGTH: "力量降低",
-  MAGNETISM: "磁力",
-  MALLEABLE: "柔韧",
-  MANTRA: "真言",
-  MARK: "标记",
-  MASTER_REALITY: "操控现实",
-  MAYHEM: "乱战",
-  MENTAL_FORTRESS: "心灵堡垒",
-  METALLICIZE: "金属化",
-  MINION: "爪牙",
-  MINION_LEADER: "仆从首领",
-  MODE_SHIFT: "形态转换",
-  NEXT_TURN_BLOCK: "下回合格挡",
-  NIGHTMARE: "噩梦",
-  NIRVANA: "涅槃",
-  NOXIOUS_FUMES: "毒雾",
-  NO_BLOCK: "无格挡",
-  NO_DRAW: "无法抽牌",
-  NO_SKILLS: "禁用技能",
-  NULLIFY_ATTACK: "无视攻击",
-  OMEGA: "欧米伽",
-  PAINFUL_STABS: "疼痛戳刺",
-  PANACHE: "神气制胜",
-  PEN_NIB: "钢笔尖",
-  PHANTASMAL: "幻影",
-  PLATED_ARMOR: "多层护甲",
-  POISON: "中毒",
-  RAGE: "愤怒",
-  REACTIVE: "反应",
-  REBOUND: "弹回",
-  RECHARGING_CORE: "充能核心",
-  REGEN: "再生",
-  REGENERATE: "再生",
-  REPAIR: "修理",
-  RETAIN_CARDS: "保留卡牌",
-  RITUAL: "仪式",
-  RUPTURE: "撕裂",
-  RUSHDOWN: "突袭",
-  SADISTIC: "残虐",
-  SHACKLED: "镣铐",
-  SHARP_HIDE: "锋利外壳",
-  SHIFTING: "变化",
-  SKILL_BURN: "技能烧毁",
-  SLOW: "缓慢",
-  SPLIT: "分裂",
-  SPORE_CLOUD: "孢子云",
-  STASIS: "凝滞",
-  STATIC_DISCHARGE: "静电释放",
-  STORM: "雷暴",
-  STRENGTH: "力量",
-  STRIKE_UP: "打击提升",
-  STUDY: "研习",
-  SURROUNDED: "夹击",
-  THE_BOMB: "炸弹",
-  THIEVERY: "偷窃",
-  THORNS: "荆棘",
-  THOUSAND_CUTS: "凌迟",
-  TIME_MAZE: "时间迷宫",
-  TIME_WARP: "时间扭曲",
-  TOOLS_OF_THE_TRADE: "必备工具",
-  UNAWAKENED: "未觉醒",
-  VAULT: "腾跃",
-  VIGOR: "活力",
-  VULNERABLE: "易伤",
-  WAVE_OF_THE_HAND: "摆手",
-  WEAK: "虚弱",
-  WINTER: "寒冬",
-  WRAITH_FORM: "幽魂形态",
-  WRATH_NEXT_TURN: "蛰伏怒火",
-  AWAKENED_REBIRTH: "重生",
-  A_THOUSAND_CUTS: "凌迟",
-  BLOOD_FOR_BLOOD: "以血还血",
-  CHANNEL_TALLY: "通灵计数",
-  CLAW_BUFF: "爪击强化",
-  CORPSE_EXPLOSION_POWER: "尸爆术",
-  HEAL_FOR_UNBLOCKED_DAMAGE: "吸血",
-  MANTRA_GAINED: "真言获得",
-  MASTERFUL_STAB: "精巧刺击",
-  NIGHTMARE_POWER: "夜魇",
-  NORMALITY: "凡庸",
-  PAIN: "疼痛",
-  PLATED_ARMOR_BREAK_STUN: "铠甲破裂眩晕",
-  REGROW: "生命链接",
-  STRENGTH_UP: "力量提升",
-  WELL_LAID_PLANS: "计划妥当",
-  WRAITH_FORM_POWER: "幽魂形态"
-};
-var MONSTER_ZH = {
-  ACID_SLIME_L: "酸液史莱姆（大）",
-  ACID_SLIME_M: "酸液史莱姆（中）",
-  ACID_SLIME_S: "酸液史莱姆（小）",
-  AWAKENED_ONE: "觉醒者",
-  BEAR: "熊",
-  BLUE_SLAVER: "蓝奴隶贩子",
-  BOOK_OF_STABBING: "扎人的书",
-  BRONZE_AUTOMATON: "铜制机械人偶",
-  BRONZE_ORB: "铜球",
-  BYRD: "异鸟",
-  CENTURION: "百夫长",
-  CHOSEN: "被拣选者",
-  CORRUPT_HEART: "腐化之心",
-  THE_HEART: "腐化之心",
-  CULTIST: "邪教徒",
-  DAGGER: "匕首",
-  DARKLING: "小黑",
-  DECA: "八体",
-  DONU: "甜圈",
-  EXPLODER: "爆炸机",
-  FAT_GREMLIN: "胖地精",
-  FUNGI_BEAST: "真菌兽",
-  GIANT_HEAD: "大脑袋",
-  GREEN_LOUSE: "绿虱虫",
-  GREMLIN_LEADER: "地精首领",
-  GREMLIN_NOB: "地精大块头",
-  GREMLIN_WIZARD: "地精法师",
-  HEXAGHOST: "六火亡魂",
-  JAW_WORM: "大颚虫",
-  LAGAVULIN: "乐加维林",
-  LOOTER: "抢劫的",
-  MAD_GREMLIN: "火大地精",
-  MUGGER: "打劫的",
-  MYSTIC: "神秘术士",
-  NEMESIS: "天罚",
-  ORB_WALKER: "圆球行者",
-  POINTY: "尖尖",
-  RED_LOUSE: "红虱虫",
-  RED_SLAVER: "红奴隶贩子",
-  REPTOMANCER: "拜蛇术士",
-  REPULSOR: "反冲机",
-  ROMEO: "罗密欧",
-  SENTRY: "哨卫",
-  SHELLED_PARASITE: "带壳寄生怪",
-  SHIELD_GREMLIN: "持盾地精",
-  SLIME_BOSS: "史莱姆老大",
-  SNAKE_PLANT: "蛇花",
-  SNEAKY_GREMLIN: "卑鄙地精",
-  SNECKO: "异蛇",
-  SPHERIC_GUARDIAN: "圆球守护者",
-  SPIKER: "钉刺机",
-  SPIKE_SLIME_L: "尖刺史莱姆（大）",
-  SPIKE_SLIME_M: "尖刺史莱姆（中）",
-  SPIKE_SLIME_S: "尖刺史莱姆（小）",
-  SPIRE_GROWTH: "尖塔增生",
-  SPIRE_SHIELD: "高塔之盾",
-  SPIRE_SPEAR: "高塔之矛",
-  TASKMASTER: "工头",
-  THE_CHAMP: "第一勇士",
-  THE_COLLECTOR: "收藏家",
-  THE_GUARDIAN: "守护者",
-  THE_MAW: "巨口",
-  TIME_EATER: "时间吞噬者",
-  TORCH_HEAD: "火炬头",
-  TRANSIENT: "倏忽魔",
-  WRITHING_MASS: "扭曲团块"
-};
-var EVENT_ZH = {
-  ANCIENT_WRITING: "古代文字",
-  AUGMENTER: "强化者",
-  BIG_FISH: "大鱼",
-  BONFIRE_SPIRITS: "篝火精灵",
-  COLOSSEUM: "竞技场",
-  CURSED_TOME: "诅咒书本",
-  DEAD_ADVENTURER: "冒险者尸体",
-  DESIGNER_IN_SPIRE: "“尖端”设计师",
-  DUPLICATOR: "复制祭坛",
-  FACE_TRADER: "换脸商",
-  FALLING: "坠落",
-  FORGOTTEN_ALTAR: "被遗忘的祭坛",
-  GHOSTS: "幽灵议会",
-  GOLDEN_IDOL: "金神像",
-  GOLDEN_SHRINE: "金色神龛",
-  HYPNOTIZING_COLORED_MUSHROOMS: "催眠的彩色蘑菇",
-  KNOWING_SKULL: "全知头骨",
-  LAB: "实验室",
-  LIVING_WALL: "活墙壁",
-  MASKED_BANDITS: "蒙面强盗",
-  MATCH_AND_KEEP: "对对碰！",
-  MINDBLOOM: "心灵绽放",
-  MYSTERIOUS_SPHERE: "神秘圆球",
-  NLOTH: "恩洛斯",
-  NOTE_FOR_YOURSELF: "留给自己的讯息",
-  OLD_BEGGAR: "老乞丐",
-  OMINOUS_FORGE: "不祥熔炉",
-  PLEADING_VAGRANT: "恳求的流浪汉",
-  PURIFIER: "净化",
-  SCRAP_OOZE: "破烂软泥",
-  SECRET_PORTAL: "秘密传送门",
-  SENSORY_STONE: "感知石",
-  SHINING_LIGHT: "闪耀之光",
-  THE_CLERIC: "牧师",
-  THE_DIVINE_FOUNTAIN: "神圣喷泉",
-  THE_JOUST: "长枪决斗",
-  THE_LIBRARY: "大图书馆",
-  THE_MAUSOLEUM: "陵墓",
-  THE_MOAI_HEAD: "摩艾石像",
-  THE_NEST: "巢穴",
-  THE_SSSSSERPENT: "嘶嘶蛇",
-  THE_WOMAN_IN_BLUE: "蓝衣女子",
-  TOMB_OF_LORD_RED_MASK: "红面具大人之墓",
-  TRANSMORGRIFIER: "转化神龛",
-  UPGRADE_SHRINE: "升级神龛",
-  VAMPIRES: "吸血鬼（？）",
-  WE_MEET_AGAIN: "我们又见面了！",
-  WHEEL_OF_CHANGE: "变化大转盘",
-  WINDING_HALLS: "蜿蜒走廊",
-  WING_STATUE: "翼雕像",
-  WORLD_OF_GOOP: "黏液世界"
-};
-var CHARACTER_ZH = {
-  DEFECT: "故障机器人",
-  IRONCLAD: "铁甲战士",
-  SILENT: "静默猎手",
-  WATCHER: "观者"
-};
-var ORB_ZH = {
-  DARK: "黑暗",
-  FROST: "冰霜",
-  LIGHTNING: "闪电",
-  PLASMA: "等离子"
-};
-var STANCE_ZH = {
-  CALM: "平静",
-  DIVINITY: "神格",
-  NEUTRAL: "中性",
-  WRATH: "愤怒"
-};
-var MOVE_ZH = {
-  ACTIVATE: "激活",
-  AGONIZING_SLASH: "痛苦斩击",
-  ANGER: "愤怒",
-  ATTACK: "攻击",
-  ATTACK_DEBUFF: "攻击削弱",
-  BASH: "重击",
-  BEAM: "光束",
-  BEAR_HUG: "熊抱",
-  BELLOW: "咆哮",
-  BIG_BITE: "大咬",
-  BITE: "撕咬",
-  BLOOD_SHOTS: "血弹",
-  BOLT: "雷电",
-  BOOST: "强化",
-  BUFF: "增益",
-  BURN_STRIKE: "灼热打击",
-  CAW: "鸦鸣",
-  CHARGING: "蓄能",
-  CHARGING_UP: "蓄能",
-  CHOMP: "啃咬",
-  CIRCLE_OF_POWER: "力量之环",
-  CLAW: "爪击",
-  CONSTRICT: "缠绕",
-  CORROSIVE_SPIT: "腐蚀喷吐",
-  COUNT: "倒数",
-  CROSS_SLASH: "十字斩",
-  CUT: "切割",
-  DARK_ECHO: "黑暗回音",
-  DARK_STRIKE: "黑暗打击",
-  DEBILITATE: "削弱",
-  DEBUFF: "减益",
-  DEFEND: "防御",
-  DEFENSIVE_MODE: "防御模式",
-  DEFENSIVE_STANCE: "防御态势",
-  DIVIDER: "分割",
-  DOUBLE_STRIKE: "双重打击",
-  DRAIN: "汲取",
-  DROOL: "垂涎",
-  ECHO: "回音",
-  ENCOURAGE: "鼓舞",
-  ENFEEBLING_SPORES: "虚弱孢子",
-  ENTANGLE: "缠绕",
-  ESCAPE: "逃跑",
-  EXECUTE: "处决",
-  EXPLODE: "爆炸",
-  FACE_SLAP: "打脸",
-  FELL: "砍倒",
-  FIERCE_BASH: "猛烈痛击",
-  FIREBALL: "火球",
-  FLAIL: "乱打",
-  FLAME_TACKLE: "火焰冲撞",
-  FLY: "飞翔",
-  FORTIFY: "加固",
-  FURY: "狂怒",
-  GLARE: "瞪视",
-  GLOAT: "得意",
-  GOOP_SPRAY: "黏液喷射",
-  GROW: "生长",
-  HARDEN: "硬化",
-  HASTE: "加速",
-  HEADBUTT: "头槌",
-  HEAD_SLAM: "头砸",
-  HEAL: "治疗",
-  HEAVY_SLASH: "重斩",
-  HEX: "咒术",
-  HYPER_BEAM: "超能光束",
-  IMPLANT: "植入",
-  INCANTATION: "念咒",
-  INFERNO: "地狱火",
-  INFLAME: "火上浇油",
-  IT_IS_TIME: "时间到了",
-  LASER: "激光",
-  LICK: "舔舐",
-  LUNGE: "突刺",
-  MAUL: "猛咬",
-  MEGA_DEBUFF: "强力减益",
-  MOCK: "嘲讽",
-  MUG: "打劫",
-  MULTI_STAB: "多重刺击",
-  MULTI_STRIKE: "多重打击",
-  NIP: "轻咬",
-  NOM: "吞噬",
-  PECK: "啄击",
-  PERPLEXING_GLARE: "困惑瞪视",
-  PIERCER: "穿刺",
-  POKE: "戳刺",
-  PREPARING: "准备",
-  PROTECT: "保护",
-  PUNCTURE: "刺伤",
-  QUICK_TACKLE: "迅捷冲撞",
-  RAKE: "耙伤",
-  RALLY: "集合",
-  REBIRTH: "重生",
-  REGROW: "生命链接",
-  REINCARNATE: "转生",
-  REPULSE: "击退",
-  REVERBERATE: "回荡",
-  RIPPLE: "波纹",
-  ROAR: "咆哮",
-  ROLL_ATTACK: "滚动攻击",
-  RUSH: "蛮牛冲撞",
-  SCOURING_WHIP: "灼烧鞭笞",
-  SCRAPE: "刮伤",
-  SCRATCH: "爪挠",
-  SCYTHE: "镰刀",
-  SEAR: "灼烧",
-  SHIELD_BASH: "盾击",
-  SINGLE_STAB: "单刺",
-  SIPHON_SOUL: "灵魂吸取",
-  SKEWER: "贯穿",
-  SKULL_BASH: "颅骨重击",
-  SLAM: "猛撞",
-  SLASH: "斩击",
-  SLEEP: "沉睡",
-  SLUDGE: "污泥",
-  SMASH: "粉碎",
-  SMOKE_BOMB: "烟雾弹",
-  SNAKE_STRIKE: "蛇击",
-  SOUL_STRIKE: "灵魂攻击",
-  SPAWN: "召唤",
-  SPAWN_ORBS: "生成充能球",
-  SPIKE: "尖刺",
-  SPIT_WEB: "吐网",
-  SPLIT: "分裂",
-  SQUARE_OF_PROTECTION: "保护方阵",
-  STAB: "刺击",
-  STASIS: "停滞",
-  STRONG_STRIKE: "强力打击",
-  STUNNED: "眩晕",
-  SUCK: "吸取",
-  SUMMON: "召唤",
-  SUPPORT_BEAM: "支援光束",
-  SWOOP: "俯冲",
-  TACKLE: "冲撞",
-  TAIL_WHIP: "扫尾",
-  TAUNT: "嘲讽",
-  THRASH: "抽打",
-  TWIN_SLAM: "双斩",
-  ULTIMATE_BLAST: "终极大爆炸",
-  VENT_STEAM: "蒸汽喷射",
-  WHIRLWIND: "旋风",
-  WITHER: "枯萎",
-  ZAP: "电击"
-};
-
-// src/cli/text/runlogic.ts
-function bumpSeed(seed) {
-  const m = /^(.*)-(\d+)$/.exec(seed);
-  if (m)
-    return `${m[1]}-${Number.parseInt(m[2], 10) + 1}`;
-  return `${seed}-2`;
-}
-function seedLabel(g) {
-  return typeof g.seedInput === "string" && g.seedInput.length > 0 ? g.seedInput : g.seed;
-}
-function wordSeed(names, now, roll) {
-  const day = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-  const pool = names.filter((n) => /^[A-Za-z][A-Za-z' ]*$/.test(n) && n.length >= 3 && n.length <= 16);
-  const pick = pool.length > 0 ? pool[Math.floor(roll() * pool.length)] : "SPIRE";
-  return `${pick.trim().replace(/\s+/g, "_")}_${day}`;
-}
-function validateSavedRun(parsed) {
-  if (typeof parsed !== "object" || parsed === null)
-    return null;
-  const s = parsed;
-  if (s.version !== 1 || typeof s.seed !== "string" || !s.rng)
-    return null;
-  const run = s.run;
-  if (!run || typeof run !== "object")
-    return null;
-  if (!Array.isArray(run.deck) || !Array.isArray(run.potions))
-    return null;
-  if (!run.room || typeof run.room.kind !== "string")
-    return null;
-  if (typeof run.hp !== "number" || typeof run.floor !== "number")
-    return null;
-  return s;
-}
-var CHARACTER_IDS = ["IRONCLAD", "SILENT", "DEFECT", "WATCHER"];
-function isCharacterId(v) {
-  return typeof v === "string" && CHARACTER_IDS.includes(v);
-}
-var CHARACTER_COLORS = {
-  IRONCLAD: "#c25454",
-  SILENT: "#6fce87",
-  DEFECT: "#5f9ad0",
-  WATCHER: "#b98ad6"
-};
-var MAP_NODE_ACCENTS = {
-  M: "#e88a8a",
-  E: "#e06a7a",
-  $: "#5f9ad0",
-  R: "#6fce87",
-  T: "#ffe9a0",
-  "?": "#b98ad6",
-  B: "#e06a7a"
-};
-var CARD_TYPE_ACCENTS = {
-  attack: "#c25454",
-  skill: "#6fce87",
-  power: "#5f9ad0",
-  status: "#8f9aad",
-  curse: "#9a7ab8"
-};
-function characterSummary(bundle, id) {
-  const def = bundle.characters.get(id);
-  if (!def)
-    return { id, name: CHARACTER_ZH[id] ?? titleCase(id), maxHp: 0, relic: "?" };
-  return { id, name: CHARACTER_ZH[id] ?? def.name, maxHp: def.maxHp, relic: relicName(bundle, def.startingRelic) };
-}
-var MAX_ASCENSION = 20;
-function clampAscension(v) {
-  const n = typeof v === "string" ? Number.parseInt(v, 10) : typeof v === "number" ? v : 0;
-  if (!Number.isFinite(n))
-    return 0;
-  return Math.max(0, Math.min(MAX_ASCENSION, Math.trunc(n)));
-}
-var ASCENSION_LABELS = [
-  "标准攀登",
-  "精英敌人出现得更频繁",
-  "普通敌人造成更多伤害",
-  "精英敌人造成更多伤害",
-  "首领造成更多伤害",
-  "首领战后恢复更少",
-  "开局时处于受伤状态",
-  "普通敌人拥有更多生命",
-  "精英敌人拥有更多生命",
-  "首领拥有更多生命",
-  "开局时获得进阶之灾",
-  "开局时少一个药水栏位",
-  "升级后的卡牌出现得更少",
-  "首领掉落更少金币",
-  "最大生命值降低",
-  "不利的事件概率",
-  "商店价格更高",
-  "普通敌人的招式更致命",
-  "精英敌人的招式更致命",
-  "首领的招式更致命",
-  "在第三幕末尾面对两个首领"
-];
-function ascensionLabel(level) {
-  return ASCENSION_LABELS[clampAscension(level)];
-}
-function titleCase(id) {
-  return id.toLowerCase().split("_").map((w) => w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
-}
-function cardName2(bundle, id, upgrades = 0) {
-  return (CARD_ZH[id] ?? bundle.cards.get(id)?.name ?? titleCase(id)) + (upgrades > 0 ? "+" : "");
-}
-function moveName(tail) {
-  return MOVE_ZH[tail] ?? titleCase(tail);
-}
-function relicName(bundle, id) {
-  return RELIC_ZH[id] ?? bundle.relics.get(id)?.name ?? titleCase(id);
-}
-function potionName(bundle, id) {
-  return POTION_ZH[id] ?? bundle.potions.get(id)?.name ?? titleCase(id);
-}
-function powerName(bundle, id) {
-  return POWER_ZH[id] ?? bundle.powers.get(id)?.name ?? titleCase(id);
-}
-function monsterName(bundle, id) {
-  return MONSTER_ZH[id] ?? bundle.monsters.get(id)?.name ?? titleCase(id);
-}
-function characterName(bundle, id) {
-  return CHARACTER_ZH[id] ?? bundle.characters.get(id)?.name ?? titleCase(id);
-}
-function eventTitle(bundle, eventId) {
-  if (eventId === null)
-    return "空荡的走廊";
-  const direct = EVENT_ZH[eventId];
-  if (direct)
-    return direct;
-  const normalized = eventId.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
-  return EVENT_ZH[normalized] ?? bundle.events.get(eventId)?.name ?? titleCase(eventId);
-}
-function masterCardCost(def, upgrades) {
-  if (upgrades > 0 && def.upgradeValues.cost !== undefined)
-    return def.upgradeValues.cost;
-  return def.cost;
-}
-function costText(cost) {
-  if (cost === -1)
-    return "X";
-  if (cost === -2)
-    return "-";
-  return String(cost);
-}
-function canSmithMaster(bundle, mc) {
-  const def = bundle.cards.get(mc.defId);
-  if (!def)
-    return false;
-  if (def.type === "curse" || def.type === "status")
-    return false;
-  return mc.upgrades === 0 || def.keywords.includes("multiUpgrade");
-}
-function smithableDeckIndices(run, bundle) {
-  return run.deck.map((_, i) => i).filter((i) => canSmithMaster(bundle, run.deck[i]));
-}
-var NEOW_BONUS_TEXT = {
-  THREE_CARDS: "从三张卡牌中选择一张",
-  ONE_RANDOM_RARE_CARD: "获得一张随机稀有卡牌",
-  REMOVE_CARD: "从牌组中移除一张卡牌",
-  UPGRADE_CARD: "升级一张卡牌",
-  TRANSFORM_CARD: "转换一张卡牌",
-  RANDOM_COLORLESS: "从三张无色卡牌中选择一张",
-  THREE_SMALL_POTIONS: "获得三瓶随机药水",
-  RANDOM_COMMON_RELIC: "获得一个随机普通遗物",
-  TEN_PERCENT_HP_BONUS: "获得 10% 最大生命",
-  THREE_ENEMY_KILL: "涅奥的哀叹：前三场战斗开始时敌人只有 1 点生命",
-  HUNDRED_GOLD: "获得 100 金币",
-  RANDOM_COLORLESS_2: "从三张稀有无色卡牌中选择一张",
-  REMOVE_TWO: "从牌组中移除两张卡牌",
-  ONE_RARE_RELIC: "获得一个随机稀有遗物",
-  THREE_RARE_CARDS: "从三张稀有卡牌中选择一张",
-  TWO_FIFTY_GOLD: "获得 250 金币",
-  TRANSFORM_TWO_CARDS: "转换两张卡牌",
-  TWENTY_PERCENT_HP_BONUS: "获得 20% 最大生命",
-  BOSS_RELIC: "用你的初始遗物换取一个随机首领遗物"
-};
-var NEOW_DRAWBACK_TEXT = {
-  NONE: "",
-  TEN_PERCENT_HP_LOSS: "失去 10% 最大生命",
-  NO_GOLD: "失去所有金币",
-  CURSE: "获得一个诅咒",
-  PERCENT_DAMAGE: "受到伤害（当前生命的 30%）",
-  LOSE_STARTER_RELIC: "失去你的初始遗物"
-};
-function neowBonusText(bonus) {
-  return NEOW_BONUS_TEXT[bonus] ?? titleCase(bonus);
-}
-function neowDrawbackText(drawback) {
-  return NEOW_DRAWBACK_TEXT[drawback] ?? titleCase(drawback);
-}
-var BOSS_DOOR_Y = MAP_HEIGHT;
-function legalMapPicks(run) {
-  const map = run.map;
-  if (!map)
-    return [];
-  if (run.position === null) {
-    const out = [];
-    map.rows[0]?.forEach((node2, x) => {
-      if (node2 && node2.edges.length > 0)
-        out.push({ x, y: 0 });
-    });
-    return out;
-  }
-  const [px, py] = run.position;
-  if (py >= MAP_HEIGHT - 1)
-    return [{ x: 3, y: BOSS_DOOR_Y }];
-  const node = map.rows[py]?.[px];
-  const picks = (node?.edges ?? []).map((ex) => ({ x: ex, y: py + 1 }));
-  const boots = run.relics.find((r) => r.defId === "WING_BOOTS");
-  if (boots && boots.counter > 0) {
-    for (let y = py + 2;y < MAP_HEIGHT; y++) {
-      if (map.rows[y]?.[px])
-        picks.push({ x: px, y });
-    }
-  }
-  return picks;
-}
-var MAP_GLYPHS = {
-  monster: "M",
-  elite: "E",
-  shop: "$",
-  rest: "R",
-  treasure: "T",
-  unknown: "?",
-  event: "?",
-  boss: "B",
-  neow: "N"
-};
-function mapGlyph(kind) {
-  return MAP_GLYPHS[kind] ?? "?";
-}
-function readonlyEventCtx(state, bundle) {
-  const registry = RngRegistry.fromState(state.rng);
-  return {
-    run: state.run,
-    combat: state.combat,
-    queue: new ActionQueue,
-    bundle,
-    rt: { pending: null, currentItem: null, combatOver: null },
-    rng: (st) => registry.get(st),
-    asc: state.run.ascension,
-    emit: () => {},
-    requestChoice: () => {}
-  };
-}
-function buildEventView(state, bundle) {
-  if (state.run.room?.kind !== "event")
-    return null;
-  const ctx = readonlyEventCtx(state, bundle);
-  const screen = buildEventScreen(ctx);
-  if (!screen)
-    return null;
-  return {
-    summary: screen.summary,
-    options: screen.options.map((o) => ({ label: o.label, enabled: o.enabled(ctx) }))
-  };
-}
-var STANCE_COLORS = {
-  CALM: "#7db8f0",
-  WRATH: "#e06a7a",
-  DIVINITY: "#ffd75e"
-};
-function stanceColor(id) {
-  return STANCE_COLORS[id] ?? "#d9a0ff";
-}
-function playerFocus(powers) {
-  return powers.find((p) => p.id === "FOCUS")?.amount ?? 0;
-}
-function orbDisplayValue(bundle, orb, focus) {
-  if (orb.id === "DARK")
-    return orb.amount;
-  const def = bundle.orbs.get(orb.id);
-  if (!def)
-    return null;
-  if (!def.usesFocus)
-    return def.passiveBase;
-  return Math.max(0, def.passiveBase + focus);
-}
-function orbName(bundle, id) {
-  return ORB_ZH[id] ?? bundle.orbs.get(id)?.name ?? titleCase(id);
-}
-function stanceName(bundle, id) {
-  return STANCE_ZH[id] ?? bundle.stances?.get(id)?.name ?? titleCase(id);
-}
-function restHealPreview(run) {
-  return Math.min(run.maxHp - run.hp, restHealAmount(run.maxHp));
-}
-function canRecall(run, used) {
-  return !used && !run.keys.ruby;
-}
-function rewardLabel(e, bundle) {
-  switch (e.kind) {
-    case "gold":
-      return `${e.amount} 金币`;
-    case "potion":
-      return potionName(bundle, e.id);
-    case "relic":
-      return relicName(bundle, e.id);
-    case "emeraldKey":
-      return "绿宝石钥匙";
-    case "card":
-      return cardName2(bundle, e.id, e.upgraded ? 1 : 0);
-    case "bossRelic":
-      return relicName(bundle, e.id);
-  }
-}
-function rewardBlocked(e, run) {
-  if (e.taken)
-    return "已领取";
-  if (e.kind === "potion" && !run.potions.includes(null))
-    return "药水栏已满";
-  return null;
-}
-function rewardAdvisory(e, run) {
-  if (e.kind === "gold" && run.relics.some((r) => r.defId === "ECTOPLASM"))
-    return "无法获得金币 - 灵质";
-  return null;
-}
-function rewardRows(entries) {
-  const rows = [];
-  const groups = new Map;
-  entries.forEach((entry, idx) => {
-    if (entry.kind === "card" || entry.kind === "bossRelic") {
-      let g = groups.get(entry.group);
-      if (!g) {
-        g = { type: "group", kind: entry.kind, items: [] };
-        groups.set(entry.group, g);
-        rows.push(g);
-      }
-      g.items.push({ idx, entry });
-    } else {
-      rows.push({ type: "single", idx, entry });
-    }
-  });
-  return rows;
-}
-var CHEST_TITLES = {
-  small: "小宝箱",
-  medium: "中宝箱",
-  large: "大宝箱"
-};
-function chestTitle(size) {
-  return CHEST_TITLES[size] ?? `${titleCase(size)} Chest`;
-}
-function chestLootSummary(before, after, bundle) {
-  const parts = [];
-  const gold = after.run.gold - before.run.gold;
-  if (gold > 0)
-    parts.push(`${gold} 金币`);
-  for (const r of after.run.relics.slice(before.run.relics.length)) {
-    parts.push(relicName(bundle, r.defId));
-  }
-  if (!before.run.keys.sapphire && after.run.keys.sapphire)
-    parts.push("蓝宝石钥匙");
-  if (parts.length === 0)
-    return "宝箱是空的。";
-  return `获得：${parts.join("、")}`;
-}
-function gameOverTitle(victory, act) {
-  if (!victory)
-    return "败北";
-  return act >= 4 ? "心脏陨落" : "胜利";
-}
-function gameOverSubtitle(victory, act) {
-  if (!victory)
-    return "尖塔会留下它夺走的一切。";
-  return act >= 4 ? "腐化之心静止不动。攀登结束了。" : "你穿过大门，把尖塔抛在身后。";
-}
-function describeChoiceReason(reason) {
-  switch (reason) {
-    case "neow:remove":
-      return "选择要移除的卡牌";
-    case "neow:upgrade":
-      return "选择要升级的卡牌";
-    case "neow:transform":
-      return "选择要转换的卡牌";
-    case "relic:remove":
-      return "选择要移除的卡牌";
-    case "relic:transform":
-      return "选择要转换的卡牌，然后升级";
-    case "relic:duplicate":
-      return "选择要复制的卡牌";
-    case "rest:toke":
-      return "选择要移除的卡牌";
-    case "relic:bottle:attack":
-      return "选择一张攻击牌";
-    case "relic:bottle:skill":
-      return "选择一张技能牌";
-    case "relic:bottle:power":
-      return "选择一张能力牌";
-    case "nilrys":
-      return "选择一张牌洗入抽牌堆";
-    case "Discovery: choose a card to add to your hand":
-      return "发现：选择一张牌加入手牌";
-    case "Foreign Influence: choose an Attack to add to your hand":
-      return "外来影响：选择一张攻击牌加入手牌";
-    case "Wish: choose one":
-      return "许愿：选择一项";
-    default:
-      if (/^(?:relic|rest|neow):/.test(reason))
-        return "选择一张牌";
-      return reason;
-  }
-}
-
-// src/cli/render/bigfont.ts
-var GLYPHS = {
-  A: [" ### ", "#   #", "#####", "#   #", "#   #"],
-  C: [" ####", "#    ", "#    ", "#    ", " ####"],
-  D: ["#### ", "#   #", "#   #", "#   #", "#### "],
-  E: ["#####", "#    ", "#### ", "#    ", "#####"],
-  F: ["#####", "#    ", "#### ", "#    ", "#    "],
-  H: ["#   #", "#   #", "#####", "#   #", "#   #"],
-  I: ["#####", "  #  ", "  #  ", "  #  ", "#####"],
-  L: ["#    ", "#    ", "#    ", "#    ", "#####"],
-  N: ["#   #", "##  #", "# # #", "#  ##", "#   #"],
-  O: [" ### ", "#   #", "#   #", "#   #", " ### "],
-  R: ["#### ", "#   #", "#### ", "#  # ", "#   #"],
-  S: [" ####", "#    ", " ### ", "    #", "#### "],
-  T: ["#####", "  #  ", "  #  ", "  #  ", "  #  "],
-  U: ["#   #", "#   #", "#   #", "#   #", " ### "],
-  V: ["#   #", "#   #", "#   #", " # # ", "  #  "],
-  W: ["#   #", "#   #", "# # #", "# # #", " # # "],
-  Y: ["#   #", " # # ", "  #  ", "  #  ", "  #  "],
-  " ": ["     ", "     ", "     ", "     ", "     "]
-};
-var BIG_ROWS = 5;
-function bigWordWidth(word) {
-  return word.length === 0 ? 0 : 6 * word.length - 1;
-}
-function canBigWord(word) {
-  return word.length > 0 && [...word.toUpperCase()].every((ch) => GLYPHS[ch] !== undefined);
-}
-function bigWord(word) {
-  const up = word.toUpperCase();
-  if (!canBigWord(up))
-    return null;
-  const rows = [];
-  for (let r = 0;r < BIG_ROWS; r++) {
-    rows.push([...up].map((ch) => GLYPHS[ch][r]).join(" "));
-  }
-  return rows;
-}
-
-// src/cli/render/heroPortraits.ts
-var HERO_PORTRAIT_ROWS = {
-  IRONCLAD: [
-    [
-      "       ++",
-      "      *#**",
-      "     ####",
-      "     *   *#"
-    ],
-    [
-      "         -==",
-      "+++    ++*#+*",
-      "        ##%##",
-      "       ###%##",
-      "       *#   **",
-      "       #     #%"
-    ],
-    [
-      "             -==",
-      "            +**++",
-      "++++++++++++*##**",
-      "            ##%#*",
-      "           ######",
-      "         +*#%  %##",
-      "          *      **#",
-      "         ##       #%"
-    ],
-    [
-      "                 --==",
-      "                 ===+=",
-      "               ==*%##==",
-      "++++++++++++++*+*####**#",
-      "                ##%%%#*",
-      "               #######",
-      "              ###%%%####",
-      "             **#%   %%%#*",
-      "             +**       +**",
-      "             **          *#",
-      "                        %#%"
-    ],
-    [
-      "                      --===",
-      "                      -=====",
-      "                    =+*****=",
-      "==                 +++*%%#*+=+",
-      "++++++++++++++++++*++*#####**#",
-      "                    *##%%%%#**",
-      "                    ########",
-      "                   ##########",
-      "                 #####%%%%####",
-      "                +*##%     %%###",
-      "                 ++*        #++*",
-      "                 **            **#",
-      "               @###@@@@@@@@@@@@#*#"
-    ],
-    [
-      "                           --===",
-      "                           -=====",
-      "                          +===+++",
-      "                        ==+#####+==",
-      "===========          ++++++#%%#*++++",
-      " ***++++***+++++++++++*++*#######**#",
-      "                        *###%%%%%#**",
-      "                        *##%%%%## #",
-      "                        ##########",
-      "                      ######%%#####",
-      "                     #####%%%%%%#####",
-      "                    +*##%%      %%##%*",
-      "                    +++*#         %*++*",
-      "                     **             ***#",
-      "                    **#               #*#",
-      "                   %#%%@@@@@@@ @   @@@###@@"
-    ],
-    [
-      "                                    -=++=",
-      "                                   :--=====",
-      "                                   -=======",
-      "                                  ++===+++",
-      "                               ===+*%#%*%#===+",
-      "+=                             =+++*%%###*+===+",
-      "+++++++++++++++++++++++++++++++++**####********",
-      "                               **##%%##%%%#**#%",
-      "                                #####%%%%%%#***",
-      "                                *##%%%%%%%# #*",
-      "                               *###########%",
-      "                              %##############",
-      "                             #######%%%%######",
-      "                           %######%%%%%%%######",
-      "                          *#####%%      %%%#####",
-      "                          ++***#%          %%%##*+",
-      "                          ++++*              *+++*#",
-      "                           *+*                 ****#",
-      "                           **#                    **##",
-      "                        @#**##@@@@@@@@@@@@@@@@@@@%#*#%",
-      "                           @@@@@@@@@@          @@###%@"
-    ],
-    [
-      "                                                   ***",
-      "                                               =-======+",
-      "                                              +:====+++==",
-      "                                              --++++++++++",
-      "                                              =--=*++++++",
-      "                                             *#%+==++##*",
-      "                                          +=+++*%#%%#%%#++++*",
-      " #                                      *+++++**%%%%%%#*+++++*#",
-      "*==+*                               %** *+++**#%@%%#%%##*++++**",
-      "**+++++=======++++++++++++++++++++++++***++***#######***#*****#",
-      "  %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%###***#%%%@%%##%%%%#*###%%",
-      "                                         %**##%%%%%%%%%%%##*#%@",
-      "                                             %#%%%%%%%@%@%##**#",
-      "                                           @#%%%%%%%%%%@@%%###",
-      "                                         #####%%%%%%%%%%#%",
-      "                                         ###%%%%##*####%%%",
-      "                                        %%%#####%%%%%%%%##%@",
-      "                                       @%######%%%%%%%#####%%",
-      "                                      %#%####%%%%%%%%%%%%###%%",
-      "                                    %%######%%%%%%%%%%%%%%###%%",
-      "                                    %#####%%%%@     @%%%%%%%%%#%",
-      "                                  +*#%###%%%%          %%%%%%%%%",
-      "                                  #+++***%%%             @%%%%%#**",
-      "                                   *+++**##                @#++++*#",
-      "                                    ****#                   **+**###",
-      "                                    #**#                       %***##%",
-      "                                    %**%                         %#*###",
-      "                               @@@%##*##@@@@@@@@@@@@@@@@@@@@@@@@@@@###%@@",
-      "          @@@@@@@@@@@@@@@@@@@@@@@%###%%@@@@@@@@@@@@@@@@@@@@@@@@@@@%###%@@@@@@@@",
-      "                               @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%%#%%@@@@@@@@@",
-      "                                    @@@@@@@@@@@@@@            @@@@@@@@@@@"
-    ]
-  ],
-  SILENT: [
-    [
-      "     ==-",
-      "     =+*-",
-      "    ==+++",
-      "    +++++",
-      " **++++++++"
-    ],
-    [
-      "       ===-",
-      "        +=-:",
-      "      ==+**=",
-      "      ==++++",
-      "     ++++++*",
-      "    ++++++++++",
-      " *****+*******="
-    ],
-    [
-      "          =+*=",
-      "           +--::",
-      "         ==++*=-",
-      "         ==+***+",
-      "       ++==+++=+",
-      "        ==+++++*",
-      "       +=++++++++",
-      "     +=++++++++++++",
-      "  **++**+++++++++++*",
-      " ##*******####*####=*"
-    ],
-    [
-      "               **+",
-      "           +--==---::",
-      "               =+--=:-",
-      "             ==++**+-:",
-      "            ===++**#+=+",
-      "            ===++*+++*",
-      "          ++==+++++=++",
-      "           ===*++++++",
-      "          ++++++++++**",
-      "         ==+++++++++++++",
-      "      *+++++++++++++++++++",
-      "    *+++***++++++++++*++++*",
-      " #*********++*************==",
-      "       %%%%%#%%%%%%"
-    ],
-    [
-      "                   ***+",
-      "                -==--==--",
-      "             *+=   ++--::::",
-      "                   =++-=+::-",
-      "                ===+*+**+--:",
-      "               ====+++**#*==*",
-      "               =====+****++",
-      "           ++  ===++++++==++",
-      "             ++===+++*++=+++",
-      "              ===+**++++++*",
-      "             +=++*+++++++**",
-      "            ===++++++++++*+++",
-      "           ===+++++++++++++++++",
-      "       #*++++*+++++++++++++++++++",
-      "     *++++***++++++++++++++++++++*",
-      " #************++++****+++***+++*+==",
-      "    %###*********##########%%%   ++*"
-    ],
-    [
-      "                      #***+",
-      "                    ----- *+=",
-      "               **+=-=*+==--::::-",
-      "                       ++=-:-::::",
-      "                       =+*===*-::=",
-      "                   ====+*++*#+=-:-",
-      "                  +====++++###*+-=*",
-      "                  =-====+*****++*",
-      "             +    =====+=+**++=+*",
-      "              =++ +===+++++++===+",
-      "                =+===+++*+*++=+++",
-      "                 ====+**++++++++*",
-      "                +=+=+**+++++++***",
-      "                ++++++++++++++****",
-      "              +===++++++++++++++++++",
-      "             +==++++++++++++++++++++++",
-      "        %#*+=++*+++++++++++++++++++++++*",
-      "       *++++****+++++++++++++++++*++++++#",
-      " #**************++++++++++++++****++++++++",
-      "  %##*************++***##*********###%%*===%",
-      "              @@@@%#%@@@@%%%%"
-    ],
-    [
-      "                            #****++",
-      "                                ***+=",
-      "                         ---=-----*=----",
-      "                    +**+-=   *+==:::::::::",
-      "                               +*=--:::-:::",
-      "                              ==++--=+*=:::-",
-      "                            +==+#****+==--:-",
-      "                         =====+**=+*#**+--:-=",
-      "                        ===+==+++++*####*+-=+",
-      "                        =--====+*****+#*++*",
-      "                        =======++*****+=++*",
-      "                 ++    +======+++*+++====++",
-      "                   +++  ====+++++++++======+",
-      "                     =++====+++*+**++===++=+",
-      "                      ===++=+++*++++++++++*",
-      "                      =====+***+++++++++***",
-      "                     +=++=+**+++++++++++***",
-      "                     +++=+*++++++++++++*****",
-      "                   =====++++++++++++++++++++++",
-      "                  +===++++++++++++++++++++++++++",
-      "                 ===++*+++++++++++++++++++++++++++",
-      "           %#**+=+++**+++++++++++++++++++++++++++++*",
-      "          *+++++++***+++++++++++++++++++++++++++++++*",
-      "     ##***+++********+++++++++++++++++++*****+++++++*",
-      "  #*******************++++**++*****+++++****+++++**+===",
-      "   %%##****************+++***###************####%%@*=--=#",
-      "            @@%%%%%%%%%%#*%%%%%%%%%%%%@@"
-    ],
-    [
-      "                                      ####***",
-      "                                        ******+++",
-      "                                    ------    **+==",
-      "                                 ----==---:--=++------",
-      "                          ++***+==++   #++=--:::::::-::-=",
-      "                                           *=::-:::::-:::=",
-      "                                         +++++=-:---::::::=",
-      "                                        =-=+++---=+**-::::-",
-      "                                       ===*  **+*+==+=-:::-",
-      "                                  +==++++=**+++***#++=---::=",
-      "                                 +=======+**+==+*#**#*-=-:=-+",
-      "                                 ===++++=++*++**######* +-=+*",
-      "                                 =---====+*+*+****+*##++*  =*",
-      "                                 =-========+*******#+++++*",
-      "                      +         +=========+=+****++*+=+++*",
-      "                       +++      ========+++=+*++++=====++*",
-      "                         =++    +======+++=++*+++++======++",
-      "                           =+++ +=====+++++*+*++++======+=+",
-      "                             -+++=====++++**+**+++====++++*",
-      "                              =--++===+++**++++++++++++++*",
-      "                              ===--==+****+++++++++++++**#",
-      "                             +=++==++*#**+++++++++++++***#",
-      "                             +=+++=++**+++++++++++++++****",
-      "                             ++++=+**++++++++++++++++******",
-      "                            ====++**+++++++++++++++++***+++++",
-      "                         +=====++*+++++++++++++++++++++++++++==+",
-      "                        +=====+*+++++++++++++++++++++++++++++++++",
-      "                       +===+++*+++++++++++++++++++++++++++++++++++*",
-      "               #**++*+===+++**++++++++++++++++++++++++++++++++++++++*",
-      "                  %*+=+++****++++++++++++*++++++++++++++++++++++++++++",
-      "              ++++=+++++*****++++++++++++++++++++++++++++++*++++++++++*",
-      "          ***+++++***********+++++++++++++++++++++++++******+++++++++++#",
-      "   %#************************++++++++++++++++++++++++*******+++++++++++*#",
-      " @%***************************+++++**++*************+++*****+++++**##+---=+",
-      "    @@%%##*********************++++***########***********######%%@@@@#+----=%",
-      "           @@@@@@%%%#############**#%%%%%%%%######%%%@@@@@@@            @"
-    ]
-  ],
-  DEFECT: [
-    [
-      "     =::",
-      "   ---==",
-      "  ::---=-",
-      "  ::-  :::",
-      "  :      :-",
-      " #*@@@@@@@*#"
-    ],
-    [
-      "       -:::",
-      "     ::==--",
-      "   :-=---=+",
-      "  :::::---=-:",
-      "   :::   :::--",
-      "  -:       -:-",
-      "  --         =-",
-      " @@@@@@@@@@@@@@"
-    ],
-    [
-      "          -::::",
-      "         -+::-:",
-      "      :::--++==",
-      "     :=++:---=+",
-      "    :- :-:---+=-",
-      "   -=::::  =-::-::",
-      "    :::-    -::::---",
-      "   -:-          ::-",
-      "    :             -",
-      " @#++%@@@@@@@@@@@@*+*"
-    ],
-    [
-      "              :::::-:",
-      "             +-:.:-::",
-      "          --:=*=::--",
-      "        ::::---=++==",
-      "       -==++------=++",
-      "      ::= **.:----==+",
-      "     ::  -:::-----+=-::",
-      "    --=:.:::    -:::- :::",
-      "      ::::--     -::::- ---",
-      "     :::-           --::-",
-      "     ::               -::",
-      "     :-                 --",
-      "   +-:-%@@@@@@@@@@@@  @@@=--",
-      " @@@%%@@@@@@@@@@@@@@@@@@@%%%%"
-    ],
-    [
-      "                  :--:::=-",
-      "                 =:...:-:.",
-      "                =+=::::-::",
-      "            ::::-=++=---=",
-      "          :::::----=+*+===",
-      "         ==-===--------==+",
-      "        :.-=+**::-----===*",
-      "       ::-    *.:------+==-",
-      "      ::-  :::::--------==-:::",
-      "    +-- =-..:::-     ::.:-  :::",
-      "        :::::--      =-::::-   ::-",
-      "       :.:::-         ----::::-= -",
-      "      :.:-                 -:::=",
-      "      -:-                    :::",
-      "      -:=                     =--",
-      "      -:=                       --",
-      " @@@*==++%@@@@@@@@@@@@@@@@@@@@@@=+++@",
-      "   @@@@@@@@@@@@@@@@@  @@@@@@@@@@@@@@"
-    ],
-    [
-      "                      -  -:::",
-      "                     =:.:.::-:::",
-      "                    =+-::.::-:::",
-      "                  --+#+-:.:-----",
-      "              ::::::-=+++=---=",
-      "            ::::::-----=++*+===",
-      "           ===-=------------===+",
-      "          :.:=+***=:-------===*+",
-      "         :.:-   **:.:------====+",
-      "         :-     ::::---=-:-++==--",
-      "      ::::-  ::..::-----=--:-==--:::",
-      "     +-== =-:.::::-      -::.:-=  ::::",
-      "          ::::::-=        -:::::-    :::",
-      "         :.::::-:         --::::::-: - =-",
-      "       -:.::-=                ==--:::=",
-      "       -:.-                      :::::",
-      "       =::=                        -::-",
-      "        :-                           =-=",
-      "        :-                            =--",
-      "   @@+-:---%@@@@@@@@@@@@@@@@@@@@@@@@@@%----=",
-      " @@@@@%%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@#@%@%@",
-      "       @@@@@                    @@@@@@@@@@"
-    ],
-    [
-      "                                 ---:",
-      "                           =-::-::..::-::-",
-      "                            =:....::--::.-",
-      "                          =++=::.::.:-:::",
-      "                        --+ #+-..:::-=--:",
-      "                   ---::::--*+*+=::--===",
-      "                -::::::::---:-++***==-=",
-      "               ::::::----------=++*+=--=+",
-      "              +=+====---------------====+",
-      "             :.::-=+****=:---------====*+*",
-      "            -..:-+  **#*...:-------====+**",
-      "            :.:-      *=.::---------==+===",
-      "           -.-       -: .:-:--=--::=*+==--:-",
-      "         ::.:-   :-:...:=:------=-=--==  --:::-",
-      "       +:-:==-= :..:::::-   -====-::.:--=  =::::",
-      "       +==-+  -:..::::--         =::::::--     -::-",
-      "             ::::::::--=          =-::::::--     ::::-",
-      "            :..:::::-:-           :--::::::::-  :- =:=",
-      "          :::.:::-=                   ==---:::.:=+  -",
-      "         =:..:-=                           -.::::=",
-      "         +::.:+                             :::::-",
-      "         *:::-                                -:::-",
-      "          -:-=                                 ==-:+",
-      "          -.=                                    +--",
-      "          -:-                                     +---",
-      "   @@@@--::--:*@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@#--:=--",
-      "@@@@@@@%###@@@%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%+%#%@#@@",
-      "     @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"
-    ],
-    [
-      "                                             -=---",
-      "                                     =-::-+=-:....:==--=",
-      "                                     =-........:::-::..:",
-      "                                     +=::......:---:::.:",
-      "                                    =*=--:::.:::.:-::::-",
-      "                                   =+ *=-.::.::.:-=-:::-",
-      "                              -=-::=+ #*+=:..:-:--==---",
-      "                          ----:::::-:=#++**+-::--===-=",
-      "                       -::.:.:::::---:-=++****+=---=+",
-      "                     -::::::::::--:---::-=++*+##++--=+",
-      "                    -:---::::---------------=+*+--=---+",
-      "                   +=++======-------------------======+*",
-      "                   :::---==++***=--------------=====+++*",
-      "                 -...::=++*###**=.:------------=====+**+",
-      "                 ...:--+   ***#*:....----------=======**",
-      "                :..:-=       *#+..:---:---------===++===",
-      "                :.:=            ..:-:----=-:--:-+*+====--=",
-      "               ::-      -==-:..- .:-----==---:-+**   =--:::-",
-      "           -::.:::-   -:::...:::-  --:=--===--+-::-+=   =-:::::",
-      "          =:-::+ +-= -:...:::::::-    --==== -::...:--=    :::::-",
-      "          +-==-+ +- :...:::::::-=            -::::.:::--     ---::-",
-      "                   ::::::::::-+               -::::::::--=       =::-",
-      "                 =:.:::.::::--:=             -+-:::::::::--       ::::::-",
-      "                 :..::.::::--:-              =::::::::::::::-    :-  -:==",
-      "                :..:::::--=                      ===---:::::::.:-+== #=-",
-      "             :::.:..::-=+                             ====-:::.::-*   =",
-      "            +::..::-=+                                    -..:::::=",
-      "            +-::..:+                                       ::::::::=",
-      "             =::.:+                                          =:::::-",
-      "             =::::*                                           =--:::=",
-      "              :.:=                                               =-:-+",
-      "              :.-                                                 +=--",
-      "              -:-                                                   =---",
-      "             -::--+@@@@@@@@@@@@@@@@@@@@                             =--:-==",
-      "    @@@@@+:-::--:::+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@*:--.=-:=",
-      "@@@@@@@@@*%+++#%%%%#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@*=#%+#%#*@@@",
-      "  @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
-      "          @@@@@@@@@@@@                               @@@@@@@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  WATCHER: [
-    [
-      "    *+",
-      "   ++++",
-      " ***+***",
-      "    +*",
-      "    *#"
-    ],
-    [
-      "-     ++",
-      "     +++",
-      "  **+***+ *",
-      "  ** ++****",
-      "      **",
-      "      *"
-    ],
-    [
-      "-       *+*",
-      "        *+*",
-      "      ++++++",
-      "   ** +***+++ *",
-      "  **** ++******",
-      "        **+",
-      "        +*",
-      "        +*",
-      "        ##"
-    ],
-    [
-      ":          +*#",
-      "  +        *+=*",
-      "          ++***",
-      "         +++++++",
-      "        ++***++++",
-      "   ******+******++**#",
-      "   *****  +=++****#",
-      "           ***=",
-      "           ++#",
-      "           ++#",
-      "            *",
-      "           %*%"
-    ],
-    [
-      ":             +**",
-      "--=          **+=+*",
-      "              **+*",
-      "             ++++**",
-      "           +*+++*+++",
-      "           +***++++++",
-      "     *****#+***#***+++=+*#",
-      "    ******* *+++**********",
-      "    ******   +=+++**+**",
-      "              #**+",
-      "              ++##",
-      "              +=##",
-      "               +#",
-      "               +#",
-      "               *%"
-    ],
-    [
-      ":               +***",
-      "---+            *+*+**",
-      "    **           #*--*",
-      "                ++**+#",
-      "               ++=+++*+",
-      "             =+*+++*++++",
-      "             ++***+++++++",
-      "        ***  ++***#***++++-  *",
-      "     *********+**********+*++***",
-      "     ****#*    +++++********#**",
-      "      *** *#   +==++++**+",
-      "                 ##*+=",
-      "                 ++*%*",
-      "                 +=+#*",
-      "                  =*#",
-      "                  +*#",
-      "                  +*#",
-      "                  ##@"
-    ],
-    [
-      ":::                  *++**#**",
-      "=--==*               #**+:-+*",
-      "      ***              **===#",
-      "          ***        *+****##",
-      "              ***   +==+*++***",
-      "                  **+++++*+**+",
-      "                 =+***+++*++++++",
-      "                 +++***+++++++*+",
-      "                 ++*+*******++++++",
-      "        ********#*+*****##*****+++===***#",
-      "      ***********#+**++**********+#******",
-      "      ****####*     ++++++******+***##***#*",
-      "       ***** **     +===+++++#**+**         *#*",
-      "                      #*++++=                   ***",
-      "                      **###+=                      ###",
-      "                      *++*##                           ***",
-      "                       +=+##",
-      "                       +=*#*",
-      "                       *=*#",
-      "                        +##",
-      "                        +##",
-      "                    @@@#+#%%"
-    ],
-    [
-      ":::                          +++****##",
-      "-:::-=                       *+****##**",
-      " ==  =++                     #*#*-:::+*#",
-      "        ****                   #*+-==+#",
-      "            ***               *+*#*++##",
-      "                ***         +++**+*+*#",
-      "                    ***    +++=+**+=+***",
-      "                       ****++++++**++**+=",
-      "                        =+#*+++++***++++++",
-      "                       ==++***+++++++**++++",
-      "                       ++++*****+++++++++**+",
-      "                       +=+*+++******++++++++",
-      "             *******   +++*****###*****++++++=-   ***#",
-      "          ************##=+********#********++=*===**+##*",
-      "        ***************#++**+++*************++#********",
-      "        *#**+**###**       ++++++++*********+**#####*****",
-      "         ***###**#**      *++===+++++*+#***+*****        ***",
-      "          *****   **        +===++++++=# **+                 ***",
-      "                              #*++++++=                         ****",
-      "                              #####*++=                             **#*",
-      "                              *++*##%*=                                 #**",
-      "                              *+++*#%*                                      ***",
-      "                               +==+##*",
-      "                               +=+*##",
-      "                               *=+*%#",
-      "                               #++##",
-      "                                ++##",
-      "                                ++##",
-      "                           @@@@%++###",
-      "                          @@@@@#**%      @@@"
-    ]
-  ]
-};
-
-// src/cli/render/monsterPortraits.ts
-var MONSTER_PORTRAIT_ROWS = {
-  ACID_SLIME_L: [
-    [
-      "  ::::::",
-      "::::::::::-",
-      " ----::--"
-    ],
-    [
-      "    :::::::-",
-      " :::::::::::::",
-      ":::::::::::::::-=",
-      " ------:::----"
-    ],
-    [
-      "      ..::::::::",
-      "    :-::::::::::::",
-      " :::::::::::::::::::-:",
-      ":.::::::::::::::::::::-#",
-      "---:::::-:..:::::::-=*=-+",
-      "           ----=="
-    ],
-    [
-      "         .::::::::::",
-      "       ::::::::::::::-=",
-      "    :::-::-::::::::::::::-",
-      " :::::::-::::::::::::::::::::-",
-      ":..:::::::::::::::::::::::::::#",
-      "-::::::::::::.:::::::::..::=+=:-**",
-      "  ==----=====:::::::::--=+",
-      "                +==+*"
-    ],
-    [
-      "             :::::::::::::-",
-      "           ....:::::::::::.:-",
-      "        --:::-::::::::::::::::-=",
-      "     ::::--:::::::::::::::::::::::-",
-      "   :::::::--:::--:::::::::::::::::::--",
-      ":...::::::::::::::::::::::::::::::::::::-",
-      ":::::::::::::::::::::::::::::::::::::::-+#",
-      "-::::::::::::::::..::::::::::::...::-+*+:::++*",
-      "  ==----------===-:..::::::::::::-=*     *#",
-      "                   ===--::-==*#"
-    ]
-  ],
-  ACID_SLIME_M: [
-    [
-      "  :.::.::",
-      " ::::.::.:-",
-      "....:.....:=",
-      " +===---=+"
-    ],
-    [
-      "    ......::-",
-      "  --:.:-..:..:",
-      " ..:::::.::...:-",
-      ".....:::........:*",
-      " -:::::::..::--=+"
-    ],
-    [
-      "       ...:.:::::",
-      "     :...:::......:+",
-      "   :--::::::.:::....=",
-      "  ......::..::-::....:=",
-      ".......::--:...........:-",
-      ":......................:-%",
-      " ---:::::::........:-=+#",
-      "           #++++*#%"
-    ],
-    [
-      "         ....::::::::-",
-      "       :...............:+",
-      "     --::..:---:.........-",
-      "    :----:..:::..::::.....-*",
-      "  :........::...::--::......-",
-      ":........::---:..............:-=",
-      "...........:::................::=",
-      "-:.:.........................::-#",
-      "  =--::::..:::...........:--+#%",
-      "       %%%%%  #+++=+++*#%"
-    ],
-    [
-      "             :..::::::::::::-",
-      "           ...................:+",
-      "         :......::::............:+",
-      "       ---::..:-----::............-#",
-      "      ------:...:::::...::::.......:#",
-      "     :.:::::::.......:::----:.......:=",
-      "   :..........:::::....::::::.........:=",
-      " ...........:::----::...................:-+",
-      "..............::--::....................::::#",
-      ":.......................................::::#%",
-      " -:.::.........::......................::-=*%",
-      "   =--::........::................:::-+#%%",
-      "       %*+**+++***++=---------=+*#%%%%",
-      "                       %%%%%%%"
-    ]
-  ],
-  ACID_SLIME_S: [
-    [
-      "  ::....:",
-      "..::::...::",
-      "::::-:::--="
-    ],
-    [
-      "    ........=",
-      "  .::-::.....-+",
-      "....::::......::=",
-      ":::...:......:-=+",
-      "   #**#*++++*%"
-    ],
-    [
-      "       ......:..:",
-      "     ..::.........:*",
-      "   ..:---:::.......:=",
-      "......:::::..........::=",
-      "....................::::#",
-      " =--:::::::::::::::--+*#%",
-      "      %%%%%######%%%"
-    ],
-    [
-      "          ...::::::.:-",
-      "       ................-*",
-      "     :.:::-:::...........=%",
-      "   :...----:::::..........:=",
-      " .......::::::.............::-+",
-      "...........................::..=%",
-      " :.........:.:...........::::-=#%",
-      "  *+==---------:::::::--==+*%%%",
-      "          %%  %%%%%%%%%%%"
-    ],
-    [
-      "              ...::::::::::-",
-      "           ...................:+",
-      "        :....:::................:+",
-      "       :..::---:::::..............-#",
-      "     :...:-----:::::::.............:=#",
-      "   ::....::----::::::...............::=*",
-      " ............:::.....................::::-#",
-      "....................................::::.:-%%",
-      ":..............:...................:::::::*%%",
-      "  =-::.........:::::::..:::::::.:::::=+##%%%",
-      "    %%#*++++==++++==----------==+###%%%%",
-      "             %%%   %%%%%%%%%%%%%%%"
-    ]
-  ],
-  AWAKENED_ONE: [
-    [
-      " =======",
-      " === =+++=",
-      "@@%#%*%#@*+*"
-    ],
-    [
-      "   ========",
-      " ====== ===++",
-      " ==++= +=+***+=",
-      " @@%*%@*#@##@%++*"
-    ],
-    [
-      "     ==========",
-      "  =========++====",
-      "  ====-==+  ===+++=",
-      "  === =-   ==+*++ +=",
-      " @#@@#**@@*+*##**%@#===="
-    ],
-    [
-      "       ===========+",
-      "     =========+======",
-      "   -========+   +======",
-      "  ======-=+=   ====+++++=",
-      "  ====  +--   ===+***   ==",
-      "  #*@@%**=#@@%==+****=#@%+===",
-      " @@@@@%%+*@@@@*%@@@#*%@@@@#++++**"
-    ],
-    [
-      "          ========++====+",
-      "       ====-==============+",
-      "     ==============+++=======",
-      "    --==========++    =========",
-      "   =-======--++++    =====+++++++",
-      "   =======++-- -=   =====+**    ==",
-      "   +===    = -     ====+**++++*  +==",
-      "   #*@@@@%**+=@@@@#===++**#%=+%@@%+====",
-      " @@@@@@@%##*=@@@@@%+*%@@@%*+*%%@@@@#+=====+++",
-      "       @@@###@@@@@@@@@@@@@@@@@@@@@@@@##%%%%%"
-    ]
-  ],
-  BEAR: [
-    [
-      " **+",
-      " +*+:",
-      "-*##-",
-      "++##*"
-    ],
-    [
-      "  ***",
-      "  ++++:",
-      " -*##+:-",
-      " =####--",
-      " +*##*=#",
-      " ==#%#=%"
-    ],
-    [
-      "   ****#",
-      "   ***=+",
-      "   +++**::",
-      "  -**##*-:-",
-      "  =#####*::+",
-      " :+##*##*-=",
-      " +*#####==#",
-      " -:=*###+=*",
-      " @#*+@@@*#@@"
-    ],
-    [
-      "    *****#",
-      "    **+*+*",
-      "     *++=+*=",
-      "   :=*+**#-::-",
-      "   -**####=::-+",
-      "  :+#######=::=",
-      "  :*#######*::=",
-      "  -*##**###+:=*",
-      " =*#######+==*%",
-      "  :-=*####**+*#",
-      "  +===*%%%#==#@",
-      " @@%#%%@@@%#%@@@"
-    ],
-    [
-      "       +******",
-      "      ********#",
-      "      #***+*=+*",
-      "        ****-:=*#",
-      "       #*++=+##*--=",
-      "     ::**+****#+::::-",
-      "    ::+***#*###=:::::=",
-      "    :+##*#######+:::-=",
-      "    :*###########=:::-*",
-      "   --############+:::-+",
-      "   :-#####**######+::-+",
-      "   :=####****###*+-:=*",
-      "  -*############==--*%",
-      "  **+**########*++++##%",
-      "  =::-=++#######**+*##%",
-      "   :::-++*%#%###+=.-+#",
-      "  @@#*+=--%@@%@@+==%@@@@",
-      " @@@@@@@@@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  BLUE_SLAVER: [
-    [
-      "    +***",
-      "     ****",
-      "      ***",
-      "      ++"
-    ],
-    [
-      "      +****",
-      "       *****",
-      "       +#***",
-      "       =*****",
-      "         ++#",
-      "         +*"
-    ],
-    [
-      "         ++****",
-      "         +=******",
-      "           *##***",
-      "           +*#**+*",
-      "           = #***+*",
-      " -   -    =  ******",
-      "             ****##",
-      "              = =",
-      "             #+%#"
-    ],
-    [
-      "            +++****",
-      "            +++*******",
-      "              =*+******",
-      "               #*##*****",
-      "               **##**++**",
-      "               == #****+*",
-      "               =  #*****+*",
-      " --    =-     == +********  -",
-      "                  **#*+*#*",
-      "                  *+ ++",
-      "                   == =",
-      "               @@@#++%*"
-    ],
-    [
-      "                  *+++++*",
-      "                  ++++*********",
-      "                  **+++**********",
-      "                    ==++++********",
-      "                      ****##*******",
-      "                       **###*******",
-      "                      ***###****++**",
-      "                       ==# #****+++**",
-      "                      ==+  ##*****++*",
-      "                      ==   #*******++*",
-      " -:========-:----    ==   ##**********",
-      "  :---     =              ************   -=",
-      "                          #***##*+**#*",
-      "                          #*+*# +*  ##",
-      "                            ==  =+",
-      "                            +=  +=",
-      "                          @#*==%+=#",
-      "                           %**#"
-    ]
-  ],
-  BOOK_OF_STABBING: [
-    [
-      " --=",
-      " :-***",
-      "--  **",
-      "=   +"
-    ],
-    [
-      "    =-",
-      "  --:-***",
-      "  :-=*#***",
-      " :-=    **",
-      ":=     **",
-      "-     =="
-    ],
-    [
-      "      ---",
-      "    :-=-=*",
-      "  -----:+*****",
-      "  .:--=+###****",
-      "   :--=     ***",
-      "  :-=       ***",
-      ":-==       ***",
-      ":=        *",
-      "==       ==-"
-    ],
-    [
-      "        -:-",
-      "     --++==",
-      "   -=---:.:*****",
-      "   ::---::+#******",
-      "   :---==*####*****",
-      "    :::-=      #***",
-      "   ::==         ***",
-      " ::-==         ***",
-      "::==         ****",
-      ":-=          *",
-      ":-         -::.",
-      " %%@@@@@@@@@*%*#"
-    ],
-    [
-      "            :::-",
-      "            ==---",
-      "        --=*+==:*",
-      "       -:----:..=**#",
-      "     --=--:--:..+*********",
-      "     -:::----:.=*##*********",
-      "    .:--------+*#####********",
-      "     .::::-=*####   ###******",
-      "      -:-::-==         #*****",
-      "    -:::===             #****",
-      "    ::-===              ****",
-      "  ::-====              *****",
-      " ::-===              *****",
-      "::-==               ***",
-      "::==                *",
-      "::==",
-      " :-+             =:--:.-",
-      " @%%@@@@@@@@@@@@@@%%@%%@@"
-    ]
-  ],
-  BRONZE_AUTOMATON: [
-    [
-      "-=---",
-      " ---",
-      " -=-",
-      "  =-"
-    ],
-    [
-      "--==---",
-      " ----=",
-      " --===",
-      "  -=-",
-      "  :--",
-      "   ++"
-    ],
-    [
-      "-        -",
-      "--==-----=",
-      "  -------",
-      "  ---==-=",
-      "  --=+--=",
-      "   :- =-",
-      "    - --",
-      "    :-:-",
-      "    ++*+"
-    ],
-    [
-      "-           -",
-      ":--=====-----",
-      " ---=-----==",
-      "  ---=---:-",
-      "   ----=+--",
-      "   ---+=--=",
-      "    --= --+",
-      "    :-+ =-",
-      "     :- :-",
-      "     :- :-",
-      "      = ==",
-      "    ##%@%#"
-    ],
-    [
-      ":-                 -",
-      ":--:-  =    +=  :---=",
-      ":---===-=====-:-----=",
-      " ---==+=--:-----===",
-      "    --------=-:-+",
-      "   --=--====--:---",
-      "     -- ::--=+ -",
-      "    ------===+=--+",
-      "     ===-=++-----",
-      "     ---==+ -----",
-      "      -::-  ---=*",
-      "       :-=   +:-",
-      "       -:=   =-=",
-      "       ::-=  :-=",
-      "        ::-  :-",
-      "         :-  :-",
-      "         ==  +=",
-      "      @****#%**#@"
-    ]
-  ],
-  BRONZE_ORB: [
-    [
-      " -",
-      " -",
-      ":-+",
-      " -=",
-      " ="
-    ],
-    [
-      "  =",
-      " :=",
-      ":-=",
-      ":-=*",
-      " --",
-      " -=",
-      "  ="
-    ],
-    [
-      "   -",
-      "  :=",
-      "  :-+",
-      " ::=",
-      "::=-++",
-      ":--=++",
-      " ----",
-      "  ==+",
-      "  -=",
-      "   ="
-    ],
-    [
-      "   -",
-      "   -+",
-      "  :-++",
-      "   :=",
-      " ::-++",
-      "::---*+",
-      "::-=+++",
-      " -----",
-      "   ==",
-      "  --++",
-      "   -+"
-    ],
-    [
-      "      =",
-      "     :=",
-      "     -=+",
-      "    :-=+",
-      "   ::--++",
-      "     :-",
-      "   ::---",
-      " :::-=++++",
-      "-:--=::=**+",
-      "::-----=**+",
-      " :---=+++++",
-      "  -------=",
-      "      -",
-      "    ====",
-      "   =--=++",
-      "    -:=+",
-      "     -=",
-      "      +"
-    ]
-  ],
-  BYRD: [
-    [
-      " ++==+++",
-      " ==+=+",
-      "    +"
-    ],
-    [
-      " +++=====+",
-      "+===+-++++",
-      "    +=+=",
-      "      +"
-    ],
-    [
-      "     +=== =====",
-      " +++++=+==+++++++",
-      " +====++-=+++",
-      "    = ++==+=",
-      "      =  ++++",
-      "          +"
-    ],
-    [
-      "        ====   ====",
-      "   +++++=++===++++=+==",
-      "+++++++==+====++++++++",
-      " ++====++*+:-++++",
-      "    --=  ++--=+=",
-      "        =+  *++=+",
-      "       =-    ++=++",
-      "              +"
-    ],
-    [
-      "            ======",
-      "       +++++==++== ==========++",
-      "   +++++++++==++===++++++++++===+",
-      " +++++=++++==+++-===+++++++++++++",
-      " +++++======++*+--=+=+++++    +",
-      "   ++--====*+  +-:-=++++*",
-      "     ----=*   ++=::-+*+",
-      "            ++**++++*+==+",
-      "             ==   *+++ =+==",
-      "           =-=     +++*=++",
-      "                    +++  ="
-    ]
-  ],
-  CENTURION: [
-    [
-      "  ++",
-      "#*+**",
-      " #**",
-      " %**"
-    ],
-    [
-      "   =++",
-      "##*++**",
-      "##*++**",
-      " *#*+++",
-      "  #**+*",
-      "  %####"
-    ],
-    [
-      "     =++",
-      "  ** =++*",
-      "###*+==+**",
-      "*###*=++***",
-      " *++*+++*++",
-      " #*##*++*++",
-      "  ##******",
-      "   **+* =*",
-      "  @@@##@##@"
-    ],
-    [
-      "       =++*",
-      "       =+=+*",
-      " ###***++++**",
-      "####**+===****",
-      "*####*+=+++#***",
-      "#*#****=+++**+*",
-      " #*++**++++**+",
-      "  *###******++",
-      "   *##**#****",
-      "    *#++*  =*",
-      "     # +*  +*",
-      " @@@@@%##@@##@@@"
-    ],
-    [
-      "            *+**",
-      "          =====+*",
-      "          +=*+=+**",
-      "   *****  ===+++**",
-      " ######*+*+++++++***",
-      "*######**+=====*****",
-      "**#####**+==+=+*******",
-      "#**#####**+=++*+*#**+*",
-      " #*#*++***+==+++***++*",
-      "  **+=++**++++++***++",
-      "  #**####*+*++++++*+*",
-      "   #*####**********+++",
-      "    #*###***#*******",
-      "     #*##++*##  ++**",
-      "      #*#*++*#  +=+*",
-      "        *  ++#   =+#",
-      "   @@@@@@@#**#@@@++#@",
-      "    @@@@@@##%@@@@#%%@@@"
-    ]
-  ],
-  CHOSEN: [
-    [
-      "  ++",
-      " +*+=",
-      " =**",
-      " ****"
-    ],
-    [
-      "  *+++",
-      "  *++*",
-      "  +**+==",
-      "  =***",
-      "  *++**",
-      " #****##"
-    ],
-    [
-      "    ++++",
-      "   **++++",
-      "   **++**",
-      "   ++***====",
-      "   =***** =",
-      "   =*****",
-      "    *++**",
-      "   *++****",
-      " %##*######%"
-    ],
-    [
-      "     +++++",
-      "     *+=+++",
-      "     **=++++",
-      "    +**+++**#",
-      "    +++++++======",
-      "    +******++====",
-      "    -+******#",
-      "    =+******#",
-      "     **++***#",
-      "     *+++****=",
-      "    **++*****#",
-      " @%#********###%@"
-    ],
-    [
-      "         +++++",
-      "       +++=++++=",
-      "       +*++=++++",
-      "         *+=++++++",
-      "       ****+******#",
-      "       ****++++***##",
-      "      ++++++++++========-",
-      "      ++++******+========",
-      "      *+*********++====+",
-      "      ==**********#",
-      "     =--+*********#",
-      "     ===+***+****##",
-      "        ***+++****#",
-      "        **++++****#",
-      "        *++++******+=+",
-      "       **++++*******",
-      "     #**************###%",
-      " @@%#########***#######%@@"
-    ]
-  ],
-  CORRUPT_HEART: [
-    [
-      "+ #*%",
-      "==+=",
-      "+-=*"
-    ],
-    [
-      "*  ##* %",
-      "== **+",
-      " =-==+",
-      "=====*",
-      " =-=="
-    ],
-    [
-      "*   %*### %%",
-      "==   ##+*%%",
-      " ==+ **=+",
-      "  =--+++",
-      "====-===+",
-      "=+==-==+#",
-      " +=--+= #",
-      "  ==+"
-    ],
-    [
-      "##   %#*#%##  %%",
-      "+*    %##*+* %%",
-      "-===   ##*=*#",
-      "  ==+ **#==+",
-      "   =-:=++++",
-      " ====-:====",
-      "-===-=-===+",
-      "=++---====##",
-      " ++---=+=+##",
-      "  +===+"
-    ],
-    [
-      "##      % *#%% ##   %%%",
-      "*#      %%#**#**#   %%%",
-      "=+        %%##++*#%%%%",
-      "--== +     ##*==*#%",
-      "  ===+    ***+==+",
-      "    =++ +**#*==+",
-      "    ==-::=*+++++",
-      "  =====--:==-===",
-      " =====-=--==-===",
-      " =====-==-====++",
-      " =++=--=-=====*#**",
-      " +++=----=====*##",
-      "  ++-----=++=   *",
-      "   *=---=+",
-      "     =++",
-      "",
-      "",
-      "  @@@@@@@@@@@@"
-    ]
-  ],
-  CULTIST: [
-    [
-      "#     *",
-      "*+-+==++",
-      "  *** ++",
-      "  +++*"
-    ],
-    [
-      "# +-:    *",
-      " *===+===++",
-      " * ***+ ++++",
-      "   ***+",
-      "   =*=+**"
-    ],
-    [
-      " #            *",
-      "##            *",
-      "*+*+-::     +*",
-      " *+-==+++====+++",
-      " ***+***+++++++++",
-      "    ******    ++",
-      "    ****++",
-      "     =*+=****",
-      "     +  ="
-    ],
-    [
-      "##                 *",
-      " ##                *",
-      "##   **          ***",
-      " * **-:.::       +*",
-      " +++=:=-=+**++===++++",
-      " ***=+=+***===+++++++++",
-      "   *  *****+*  +++++++",
-      "      **+*****      *",
-      "     **+*+**+*",
-      "     *++**++******",
-      "       =   -  *",
-      "       +  #=+"
-    ],
-    [
-      "###                       ***",
-      "  ##                         **",
-      "  ##                         **",
-      "###      *                *  *",
-      "##    ***+=::             ***",
-      " *+  **+:::.:-:          ****",
-      "  =+=++-:--:--=** *  *+++===++++",
-      "  ****=:-+=+*****+===--===+++++++",
-      "  ****=*+=+*+*+*+--=+++++++++++++++",
-      "  ****#   **+*****+*  ++++++++++++",
-      "          *******+++        ++++**",
-      "         ***+*+******",
-      "         **++*+*+*++*",
-      "       ***++****++++*",
-      "        **+++***++**+******",
-      "          =- *  -= ******",
-      "           =     :",
-      "          *+%   *++*"
-    ]
-  ],
-  DAGGER: [
-    [
-      "       =",
-      "    =--+",
-      " *=-=+#",
-      " +"
-    ],
-    [
-      "       +-==-+",
-      "     *+:--+*",
-      "  #=-:-=**#",
-      " ===+*"
-    ],
-    [
-      "           =   *--",
-      "          #=:-===-*",
-      "       ##*-::--**#",
-      "    ##*-:::-++=*#",
-      "   #=:-:=++**#",
-      "  =--+++*",
-      "  +"
-    ],
-    [
-      "                     ++",
-      "              +-=*##+-:-*",
-      "             #+=::-====+#",
-      "          ##*+.::::-***#",
-      "       ##*===-.:++--*##",
-      "     ##**:.:---++***#",
-      "    #+::::-+***###",
-      "   ---=**++#",
-      "   =#"
-    ],
-    [
-      "                                +=+",
-      "                      -=*######=-:--+",
-      "                     #*-::-=**+--::-=",
-      "                   ##*==-::::-==+++*##",
-      "                ###**:.:::::--*****##",
-      "             ####***=..::-=-:-****##",
-      "          ####*+=-==-:..=+++--**###",
-      "        ###***:...::::-=++***+###",
-      "       ##+==--::.-++++++*#####",
-      "      ##*:.::::-=+*#######",
-      "     *==-:=++++++*###",
-      "    +:--=+####",
-      "    -+"
-    ]
-  ],
-  DARKLING: [
-    [
-      "   %%%##%",
-      " %%%%%%%%%",
-      " #%##%%%%%%"
-    ],
-    [
-      "        %*##%",
-      "   %%%%%%%%%%%",
-      "  %%%%%%%%%%%%%",
-      " %*%%+*%%%%%%%%%",
-      " %%%%%%%%%%@@@@@@"
-    ],
-    [
-      "             **%%%%",
-      "      %%%%%%%%%#*%%#",
-      "   #%%%%%%%%%%%%%%%#",
-      "   %%%%%%%%%%%%%%%%%%",
-      "  %=*%%#-*%%%%%%%%%%@%",
-      " %%%%%%%#%%%%%%%%%%%%%%",
-      "  @%%%%%%%%%%%%%@@@@@@@@"
-    ],
-    [
-      "                 ##%%%%%",
-      "          %%%%%%%*+%+*%%%",
-      "      %%%%%%%%%%%%@@%%%@%#",
-      "    #%%%%%%%%%%%%%%%%%%%%%",
-      "   %%%%%%%%%%%%%%%%%%%%%%%%#",
-      "   %*+%%%%**%%%%%%%%%%%%%%@%",
-      "   %+*%%%%-:*%%%%%%%%%%%%%%%%#",
-      " %%%%%%%%%%%%%%%%%%%%%%%%%%%%%@",
-      "   @%@@@%%%%%%%%%%%%%@@@@@@@@@@@"
-    ],
-    [
-      "                       #%%%%%%%#",
-      "                      %#:+%%#%%%%#",
-      "           #%%%%%%%%%%%%%%%*:#%%@%#",
-      "        %%%%%%%%%%%%%%%%@@@@%%@@@%#",
-      "      #%%%%%%%%%%%%%%%%%%%%%%%%%%%#",
-      "     #%%%%%%%%%%%%%%%%%%%%%%%%%%%%%#",
-      "     %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%#",
-      "    %#=+%%%%%%++%%%%%%%%%%%%%%%%%%%%@%",
-      "    %*:=%%%%%*..-%%%%%%%%%%%%%%%%%%%%@%#",
-      "   %%%%%%%%%%%##%%%%%%%%%%%%%%%%%%%%%%%%",
-      " @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@@@@%%%%@@",
-      "    @@@@@@@%%%%%%%%%%%%%%%%%@@@@@@@@@@@@@@@"
-    ]
-  ],
-  DECA: [
-    [
-      "  .--",
-      "..:====",
-      "---+++=",
-      "  +**"
-    ],
-    [
-      "    .--",
-      "  ..-----",
-      "...:-======",
-      ":-:-=++++=",
-      "   --++= -",
-      "   +@#%#"
-    ],
-    [
-      "      .:--",
-      "    ..:-----",
-      "  ....----=---",
-      " ....:-======---",
-      ":::::-=====+++++",
-      " ---::==+++++==",
-      " -  :--=+++=  =",
-      "     - =+*++",
-      "   @@#@@@@@%@@"
-    ],
-    [
-      "         .---",
-      "       ..:-----",
-      "     ....--------",
-      "   .....----====---",
-      " ......:-=========---",
-      ":......:---===========",
-      " :---::-+++++++++++=+",
-      " :---:::=+=+++++++=-+",
-      " --  ::--=+++++=+  -+",
-      " -    :---=+++==",
-      "       -  ++* ++",
-      "   @@@@#@@@@@@@#@@@@"
-    ],
-    [
-      "              .---",
-      "           :..:-----",
-      "         ....:--------",
-      "       :.....-----------",
-      "      ..:...:-------==----",
-      "    .......:---=========----",
-      "  .........---============----",
-      " .........:-========-=----=-----",
-      ":::::::::.:--==========++++++++",
-      " -:----::::=++===++++++++++==+",
-      "  :----::::-=+==++++++++++=--+",
-      "  :-----::::-=+===++++++++ --+",
-      "  --   -::-:--++++++++=+    -+",
-      "  -=     :-----++++++==+    -=",
-      "         :--=-==++++ =+",
-      "          -=   ***   ++",
-      "    @@@@@@*#@@@@@@@@@@*@@@@@@@@",
-      "        @@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  DONU: [
-    [
-      " :-----",
-      ":-=+----",
-      "--==---+",
-      "==+++++"
-    ],
-    [
-      "  ::::----",
-      " :--==-----=",
-      ":--=*  --:-=",
-      "---====---=+",
-      "---=-----=+",
-      "  = #**#  +"
-    ],
-    [
-      "    :::::-----",
-      "  :::------:----",
-      " ::--=====---:---",
-      "-:---=*   ----:--=",
-      "-----=*   -------+",
-      "-----=====--:--=+*",
-      " -----------:-=+*",
-      "=-===========+++",
-      "   =%         %*"
-    ],
-    [
-      "      -:::::------",
-      "    :::::-----:::----",
-      "  -::----=------------",
-      " -::---==++==----::----",
-      "-::---==*    =----:----=",
-      "-:----=+*    =----:----+",
-      "------==+++===----:---=*",
-      " -------====----:---==+*",
-      " -:-=-----------:--=+**",
-      "---+=====--------=+++*",
-      "   ==+  *++++++**   =+",
-      "    =*@@@@@@@@@@@@@%*@"
-    ],
-    [
-      "           ---:::--------",
-      "       -:::::::::::--:::----",
-      "     -::.::----------:::------=",
-      "    ::.:-----=------------------",
-      "  -:.:-----=======-------::------",
-      " -:.:-----==++++++==------::-----=",
-      " -.:-----==+*      =------::-----=+",
-      "=:.------==+*       =-----::-----=*",
-      "---------==+*       ------::-----=*",
-      " --------===+++++===-------:----=+*",
-      " ---------==========----:-----===+*",
-      " =-:--------------------::--==++**",
-      "  ::-==----------------::--=+++**",
-      "----=+=-==------------:--==++++",
-      "==-  =-==+++============+++++=+*",
-      "     --+     *********       =++",
-      "     %==%@@@@@@@@@@@@@@@@@@@%+*",
-      "      %*@"
-    ]
-  ],
-  EXPLODER: [
-    [
-      " ----",
-      "---::-",
-      "-==++*",
-      "   *"
-    ],
-    [
-      "  -===",
-      "--:--:--",
-      "-===:--=",
-      " -==+++*",
-      "    +"
-    ],
-    [
-      "   -=====",
-      "  ---------",
-      "---::---:::-",
-      "--=---:...:--",
-      " -======+++=+",
-      " ---===++++**",
-      "    ===*****"
-    ],
-    [
-      "     =======",
-      "   =--=------",
-      "  ---:---------",
-      "---::::----..:--",
-      "---=----:....::--",
-      " --====----+===-",
-      "  ---=====++++++*",
-      "  ---====+++++***",
-      "      ==-+******",
-      "",
-      "",
-      "       @@@"
-    ],
-    [
-      "          +======+",
-      "     =-=========-+",
-      "    =----=----------",
-      "   =---::-------=-----",
-      "  ---:::::-----=::::---=",
-      "-----::::::::-:-...::---",
-      "-----=-------.......:-=-",
-      " ---=======--...:-:.:--:",
-      "  --====--=====+++++++==",
-      "  +----========+++++++++*",
-      "   ---========++++++++***",
-      "    ===--=====+++++******",
-      "         ==--+********#",
-      "            =****"
-    ]
-  ],
-  FAT_GREMLIN: [
-    [
-      "-:",
-      "",
-      " +",
-      " ++"
-    ],
-    [
-      "-::",
-      "  =",
-      "",
-      " ++-",
-      " +++",
-      " ##"
-    ],
-    [
-      " :::-",
-      " -:--",
-      "   -",
-      "   -",
-      "",
-      "  ++--",
-      " +++++",
-      "  +++",
-      "  % #"
-    ],
-    [
-      "  --:-=",
-      " -::::=",
-      " =  =",
-      "    -",
-      "    -",
-      "    =",
-      "    =",
-      "  =++=--",
-      " +++*+++",
-      "  +++++",
-      "  *#***"
-    ],
-    [
-      "     == -",
-      " -:::::::=",
-      " =-::::--=",
-      " ===  =",
-      "      -",
-      "      -",
-      "      -",
-      "      -",
-      "      =",
-      "      =",
-      "     ++++",
-      "   +=+++=---",
-      "  +*=+++=++*",
-      "  +++++*++*",
-      "   +++++++*",
-      "    **++*+",
-      "    #   %#"
-    ]
-  ],
-  FUNGI_BEAST: [
-    [
-      "   =--=",
-      " =   +",
-      " =+++*+++++",
-      " ###*****#"
-    ],
-    [
-      "     -::--",
-      "     +==+++",
-      " =++ = +* ==+ = =",
-      " +=+++***++++++ +",
-      "  =+*+++++++++",
-      " @%@@@%%@%@@@%"
-    ],
-    [
-      "         :::--=",
-      "       --::---==+",
-      "   =   ##**=**#",
-      "  =++   =  +*   -      ==",
-      "  =++++++** * ===+*+ +=  =",
-      "  +==++++*+***++++++++*  =",
-      "   -+++++++++++++++++*",
-      "   **  ##*++***#*##***",
-      "   @@@@@@%@@@@@@@@@@@@"
-    ],
-    [
-      "            :::-:--",
-      "          -:::-----=",
-      "         =========++++",
-      "   ==         =+",
-      "   =++*   ==  =+*   ---       ==",
-      "  ==++++  =+    +    =-=++  ==  ==",
-      "  +=++++++++**+*  ===+++***++*  +=",
-      "   ===++++++*+****+++++++++++    =",
-      "    -+++++++++++++++++++++++    +",
-      "    =++  ***+++++++*****++ +",
-      " @@@@#@@@@@@###%@@%#@@@%@@%%@",
-      "       @@@@@@@@@@@@@@@@@@@@"
-    ],
-    [
-      "                :::::----",
-      "               :::::--:---=",
-      "             ----------------",
-      "            =++=====-==++*****",
-      "     =+         ***+=+",
-      "    ===+           =+",
-      "   =-++++     -=   =+**     --- +       =====",
-      "   ==++++++  +=+     *+     ====*+++  ==+   ==",
-      "   +=+++++++++++****++   ====+*++*   +++    +=",
-      "    ==+=++++++++***+****+++==++++++++++*   + =",
-      "    *=-=+=+++++++*+*****++++++++++++++*     =",
-      "     =-  =+++++++++++++++++++++++++++*     +",
-      "     ==++   **+++++++++++++++++++=*        +",
-      "       #*@@@@%%%*+*********%%###@@***+*",
-      " @@@@@@%@@@@@@@@@#%@%@@@@@@@@@@@@@@@@%@@@@@@",
-      "          @@@@@@@@@@@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  GIANT_HEAD: [
-    [
-      " :::---",
-      "-:--::::---",
-      "----:::-====",
-      "  #***+####"
-    ],
-    [
-      "  :::---=-",
-      "::::::::::-:",
-      "------:::::--=--=",
-      "-----::-::---====",
-      " *+====---==+++++"
-    ],
-    [
-      "    :::----==-",
-      "  :::::::::-----",
-      ":::::--::::::::::-=",
-      "---------::::::::-------",
-      "--------::-::::----===---",
-      " -------::-:::----=======",
-      "  *+======-----==+++++++*"
-    ],
-    [
-      "       :---  -==-",
-      "   ::::::::-----==-",
-      "  ::::::-:::::::::---:",
-      "::::::-----:::::::::::-==-",
-      "-----------::::::::::::--------",
-      "------------::::::::----===-----",
-      " ---------:::-:::::-----=====---=",
-      "  ---------::-::::------+========",
-      "   #++======--------==++++++++++",
-      "         @@@@@@@@@@@"
-    ],
-    [
-      "                 -===--",
-      "      ::::::::------===---",
-      "    ::::::::::::-:::--==--=",
-      "  :::::::::-::::::::::::::---:",
-      " :::::::----::-:::::::::::::::-==",
-      "------::-------::::::::::::::::----------=",
-      "----------------:::::::::::::----=--------",
-      "----------------:::::::::::------====------",
-      " --------::----::--::::::--------=--===-----",
-      "  ---------:::::::-::::::--------+=====-====",
-      "   =-----------::-::::::-------==+==========",
-      "     *+=========------------=++++++++++++++*",
-      "   @@@@@@@@@##############%@@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  GREEN_LOUSE: [
-    [
-      "*++::--",
-      "+==:::--:-",
-      "====:===:==*"
-    ],
-    [
-      "* =*  --=",
-      "+*==-::::----=",
-      "====-::::--::::+",
-      "=-====:-----::-==",
-      " ==+++=+*+++==*+*"
-    ],
-    [
-      "    +#",
-      "*# =#+-:::::=--===",
-      "+*+===-::::::-----:-",
-      " =-===-:::::----:::::-+",
-      "=--======:::-----::::-+",
-      "=----===::-==--==::-====+",
-      " =+++*+#*++##+*#**++****#"
-    ],
-    [
-      "     ++%",
-      "+#  =+%    :-:--=+",
-      "+*# =*==::::::::-:----==*",
-      " +#=====-:::::::-=-----:.:+",
-      " ==--===-:::::::-----::::::--+",
-      " =--=====---::::::---:::::::=#",
-      " =-=======+-:::===----::::---==+",
-      " =----===+-::-+==--===-::-=+====*",
-      "  ++++***##**+*##**#%###*+****#%"
-    ],
-    [
-      "        +#%",
-      " *%   ==#%",
-      "+#%   =*% ++=--:::::-=+=-==",
-      "+**% +=*==-::::::::..:::-------==#%",
-      " ++%+======-::::::::::-==------:.:-+",
-      " ++*=-======:::::::::==---==--::::::=+",
-      " =----=====-::::::::::::----:::::::::::=%",
-      " =----=======---:::::::::----::::::::-=*%",
-      " =--========-=+-:::::-==------::::::::-=++",
-      " =--=--=---==+-::::===-----===-::::====---=*",
-      " +------====+=--::-+++=====++==-:--=++====++#",
-      "   ++*******#%%##*++#% ###%%  %%#*+*#**###%",
-      "                    %"
-    ]
-  ],
-  GREMLIN_LEADER: [
-    [
-      "  ==+",
-      "  +++",
-      "  =++*",
-      "  ++*"
-    ],
-    [
-      "   = -=",
-      "   +++*",
-      "   ++++*",
-      "   ==+++*",
-      " =====+*",
-      "   #***"
-    ],
-    [
-      "     =   -",
-      "    -=====",
-      "     +*=++*",
-      "     ++++++*",
-      "     ===+*=+*",
-      "     +=++*=+*",
-      "    =====+=+*",
-      " === =====+*",
-      "     #+##*#"
-    ],
-    [
-      "      =+",
-      "      -+ +=:-",
-      "      =++=+=+*",
-      "      ++*=*+**",
-      "      +++++*++*",
-      "       =++=*+=+*",
-      "       =-=***==**",
-      "       ++==++==**",
-      "    -=+=====+=+**",
-      "  === =======+*#",
-      "       +++**+*",
-      "     @@@#@%@#%@@@"
-    ],
-    [
-      "         ==",
-      "         -=      --=",
-      "        --+ +++=-:-+",
-      "         ==+===+==++",
-      "         +++++=*+++*",
-      "          +**+++++***",
-      "          +++++++*++*+",
-      "          ++++*++*===+**",
-      "           =++==+**+=+**+",
-      "           ----+***+==***",
-      "           ==+*++**+==***",
-      "          +++====+*===+**",
-      "        =+========+===***",
-      "     -=-=+========++=+**",
-      "  ===++   =========+++#",
-      " =        +===+++++*+",
-      "           %**%#%##+%",
-      "       @@@@%%%@@@@%%@@@@@@"
-    ]
-  ],
-  GREMLIN_NOB: [
-    [
-      "++",
-      "##*",
-      "###",
-      "# *  =-"
-    ],
-    [
-      "++-",
-      "##***",
-      "####*",
-      "####*",
-      "##***",
-      " # # - --=:"
-    ],
-    [
-      " ==:-",
-      "+**+*",
-      "#####**",
-      "######*#",
-      " #####**",
-      " #####*#",
-      " ##**##",
-      " ##  *+--------.",
-      " %#  #      ++=-"
-    ],
-    [
-      "  =-:-",
-      "=**#--",
-      " ****##",
-      "######****",
-      "#######***",
-      " #######**",
-      " #######**",
-      " #######*#",
-      " ##**####",
-      "  #  -+*+-    ---   .",
-      "  #    #   :-------:.",
-      " %%%  %%"
-    ],
-    [
-      "   ---:",
-      "-+=+=-:::-",
-      "-+**##=:-",
-      "  ******##",
-      "  #*#**###***",
-      " #########****#",
-      "###########***#",
-      " ##**#######***",
-      " ###########***",
-      " ###########***",
-      " %###########*#",
-      "  #%#########*#",
-      " %###########*#",
-      " %###*+=+###*#",
-      "   ##    -++++-       --=:    :",
-      "   ##     ##  -----:--------=-..",
-      "    #     %#           ------..:",
-      " @%##%@@@@##@"
-    ]
-  ],
-  GREMLIN_WIZARD: [
-    [
-      "      ++",
-      "       +",
-      "      *=",
-      "      #**"
-    ],
-    [
-      "         +=",
-      "         ++=",
-      "   ++     +=",
-      "         *+=",
-      "         + +",
-      "         # # #"
-    ],
-    [
-      "             =++=",
-      "             ++=+",
-      "              **+",
-      "     + +       ++=",
-      "     ==+      *++=",
-      "         +=+ #*++=",
-      "             ++ =+",
-      "              *  +",
-      "              %  %"
-    ],
-    [
-      "                    ++-",
-      "                  =++++",
-      "                  +++++",
-      "                    *++=",
-      "       +++          +++-+",
-      "      =+  +         *++=",
-      "        =+++        *++=",
-      "             ==    #+++=+",
-      "                =++++  =+",
-      "                   ** +=+",
-      "                   #*   * +++",
-      "                   %%@@%%@"
-    ],
-    [
-      "                             +=-+",
-      "                         =++++==",
-      "                          ++++++",
-      "                         *=++=++",
-      "                           ***++*",
-      "                             ++=-=",
-      "         =+++++             *+++==",
-      "         =+   +             *+++==",
-      "          ===+              **+++=",
-      "              ++++         ***++==",
-      "                  ===     ##++++==",
-      "                     =+++++*+   ==",
-      "                           ++++ =+*",
-      "                           **  ==+++",
-      "                           #*    ** +++=",
-      "                       @@@%#*%@ %*#      =+**"
-    ]
-  ],
-  HEXAGHOST: [
-    [
-      " **+++*",
-      "*+-.:==**",
-      "*+-::=+*#",
-      " **++***"
-    ],
-    [
-      "   *******",
-      " *+==-===+++",
-      "#*=:...=-=+#",
-      "*+=-..:==++*",
-      " **+====+***",
-      "  ##****#*#"
-    ],
-    [
-      "     #********",
-      "  ***+++++++++***",
-      " *+++==--====+++*+",
-      " *++=:....:==-=++*#",
-      "#*+==......==-=++*#",
-      "*+++=-:..:-=-=+++*#",
-      " *+++==-=====+++*#",
-      "  ##**++++++***#*#",
-      "    ##########*#"
-    ],
-    [
-      "      ####**###**#",
-      "     #**+++++++++++*#",
-      "  #**++++=====++++++**++",
-      " #*+++==--:-===--=++++++",
-      " **++=--:....:===-==++***",
-      " **++=-........+=--++++##",
-      "#**++=-........+=--=+++*##",
-      " **++=--:....-==--=++++*#*",
-      " *++++===--====-==+++***",
-      "   #*++++======+++++***#",
-      "    ###***++++****#*###",
-      "     ##########**## #"
-    ],
-    [
-      "           ##    **###*##",
-      "         ###****+*******+***#",
-      "      ###**+++++++++++++++++*##",
-      "   ##**+++++++=====++++++++++**#*+",
-      "  #*++++++=+==------======++++++*+++",
-      "  #++++++==---:::-=+==----=++++++***",
-      " #***+++==--:.......-++=----=++++****#",
-      "  *#*++=---...........=+=---==+++***#",
-      "###*+++=--:...........-+=---=+++++*###",
-      "#*#*+++===:...........=+=---=+++++*###",
-      " ****++===-:.........-++=--==+++++*## *",
-      " *++*+++=-==-:....:=+==---===+++++*## +",
-      "  *++++++==-----======--==+++++****#",
-      "     **++=++=====--====+++++++++**#",
-      "     ##*+++++++=++++++++++++**##**#",
-      "     #*####***++++++++****##**####",
-      "       *####***#**##########*###",
-      "          #######  ####***#"
-    ]
-  ],
-  JAW_WORM: [
-    [
-      "  ++=++",
-      "+++++====",
-      " *+**++#**"
-    ],
-    [
-      "    +===+",
-      " +++++++==+",
-      " +++++++=====",
-      " *+++++++=****++",
-      "       #*"
-    ],
-    [
-      "        +===",
-      "   ++++==++=+++",
-      "  +++++++++===++=",
-      " ++++++++++++==+===",
-      " ++++++++++===+++++++==",
-      "  #*****###*+++%@@",
-      "          %#"
-    ],
-    [
-      "           +====",
-      "      +++====+=+++*",
-      "   +++++++++++=====*",
-      "  ++=+++++++++==-==+===",
-      " ++++++++++++++++===+====",
-      " +++++++=+++++====+++++++++=",
-      " *+++++++++++++++=+*###***++====",
-      "     @%%%@@@@%*++++*@@@@",
-      "              %#"
-    ],
-    [
-      "                 ====",
-      "           +++======++*",
-      "       ++++=====+++===+++=",
-      "    +++=+=++++++++++==++=+",
-      "   +++=++=+++++++++==--===++==",
-      "  ++++++==+++++++=+++============",
-      " ++++=+++++=++++++++++++==++++++==",
-      "   +++*+*++=+++++++======++++++++++++",
-      " *++=++==++++++++++++=+=++******++++++======",
-      " @@@%***********######*===+%@@@@@@",
-      "             @@@@@%*+++#%%@",
-      "                   @@%"
-    ]
-  ],
-  LAGAVULIN: [
-    [
-      "   -:..::-=",
-      " -=*+==::-+",
-      " +*#%%*==-"
-    ],
-    [
-      "     --:.....:--",
-      "   .:-...-:--::=",
-      "  -+*###+--::.=*",
-      "  =*#%%%%%--::-",
-      " @#*######*#%%#@@"
-    ],
-    [
-      "         +-::......::--+",
-      "      ::-.......:.-:-:-*",
-      "    :.:=-....==--::::-+",
-      "   :-**####*=:-::::.-+*",
-      "  -=*###%%%%%%=::::.:+",
-      "   =*##%%%%%%%*-==--:=",
-      " @@@******###***#%@@%%@@@"
-    ],
-    [
-      "             -=:::......:::--=",
-      "         ----...........::=---+",
-      "       :--=.........:=---::::=*",
-      "     -..:--:....:=#=-:::::::=*",
-      "    ::=**###%##+-::=:::::.:=**",
-      "   =-*#####%%%%%%#=:::::..:+*",
-      "   -=**###%%%%%%%%#-::::::.-*",
-      "    =+*###%%%%%%%%%===++==--=",
-      " @@@@#*******####****#%@@@@@@@@@@",
-      "  @@@@@@@@%#######%%@@@@@@@@@@@@"
-    ],
-    [
-      "                   *=:-:::...:.::::::--=+",
-      "               :-=::..............:::----+",
-      "            ::--...............:=--=-::-=*",
-      "         -::-=-........::...+*-:-::::::-+*",
-      "        :..:--:.......:-*+::::::::::::-+*",
-      "      -.:-==+****+=-:.::-*+=::::::::--+*",
-      "     -:=+######%%%%%%#+-::-:::::::.:-+*",
-      "     :+**#####%%%%%%%%%%*-:::::::...-+*",
-      "     -+**####%%%%%%%%%%%%+-:::::::...=*",
-      "     -+***###%%%%%%%%%%%%#-------:::::=",
-      "      ==*#####%%%%%%%%%%%*=+++****++==+",
-      " @@@@@@%*++++***####%##**+**##%@@@@@@@@@@@@@@",
-      "  @@@@@@@@@@%##**++***####%@@@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  LOOTER: [
-    [
-      "   ++*",
-      "  =+++",
-      "   **+",
-      "   + +"
-    ],
-    [
-      "     ***",
-      "      ==+",
-      "   =++=++",
-      "    ++*+=+",
-      "    =* *+",
-      "     +  ="
-    ],
-    [
-      "        **#",
-      "        =+++*",
-      "    -     +=+",
-      "    *=+++==++*",
-      "     ++===*+++",
-      "       ****+-=",
-      "      =+* ***",
-      "       =   ==",
-      "       *    +#"
-    ],
-    [
-      "          ****#",
-      "         ++*****#",
-      "           =-==+*",
-      "      =     ++==+*",
-      " ##  *==+++++==++*",
-      "      *+++=--+*+++",
-      "         =+**++==+",
-      "        *******+-=",
-      "        =+*  ****",
-      "         =    ==+",
-      "         +*     -=",
-      "                %"
-    ],
-    [
-      "                *****#",
-      "               #*#*##*##",
-      "              ++++*****###",
-      "                ==--====+*",
-      "        -=          +++=++",
-      "         -+        ++===++*",
-      "          :+   +++++===+++*",
-      "   *####**+==++++  --=++++*",
-      "          *+=+++=---+**++++",
-      "             +=--+***+===+++",
-      "              ******++++=-=",
-      "             ***********--=",
-      "             =+***   **+***",
-      "            ===*    *+****",
-      "             ===      ===",
-      "              ==        --=",
-      "             @+#@@@     *-="
-    ]
-  ],
-  MAD_GREMLIN: [
-    [
-      " +++",
-      "  **+*",
-      "  **",
-      "  #*"
-    ],
-    [
-      "   =+",
-      "  +*+ =#",
-      "=+ ***#",
-      "   **#",
-      "  *# #",
-      "     #"
-    ],
-    [
-      "     =+",
-      "  ++* =#",
-      "    +*+# =*#",
-      "-*=  *****#",
-      "=**##***#",
-      "    ****#",
-      "    #  *#",
-      "    #  *#",
-      "       ##"
-    ],
-    [
-      "       -=+",
-      "        *=%",
-      "  =**=***-%",
-      "      ***+# ==+*#",
-      "      +***#  **#%",
-      "-=++  ******###",
-      " **#### ***#",
-      "        ***#",
-      "     **###**",
-      "     *#   **%",
-      "     *#   *#",
-      "      #   ##"
-    ],
-    [
-      "           -==",
-      "           =*=+%",
-      "    =#-+     ==%",
-      "   -++**=# **==%",
-      "        =****++#  --+**",
-      "         ++*+=*#  +===**%",
-      "          *****#   *+#*#%",
-      "=-*#-*    *##********##",
-      "--++=## *********###%",
-      "  %#*####% ******#",
-      "            ****#%",
-      "          ******#%",
-      "        **#####**#",
-      "        *#%    **#%",
-      "        *%     #*#%",
-      "        *#%    *#%",
-      "        #%%    *#",
-      "               ###"
-    ]
-  ],
-  MUGGER: [
-    [
-      "   ++",
-      " -=-==",
-      "  =+++",
-      "  +  +"
-    ],
-    [
-      "    *+*",
-      "     ===",
-      "  ===-+++",
-      "   ++*++*",
-      "   -= ++",
-      "    *  +"
-    ],
-    [
-      "      ****",
-      "       ===++",
-      "   -    =--=",
-      "   =-+==-===+",
-      "     =-=*++++",
-      "     ++++++*#",
-      "     -+  *+*",
-      "      -    -",
-      "           *@"
-    ],
-    [
-      "        #****",
-      "         +++***",
-      "          =====+",
-      " =  :      =--==",
-      "    =-=++==--===+",
-      "      =+---=*++++",
-      "       ==++*+=+++",
-      "       +++***+**#",
-      "       -+*  *++*",
-      "       --    +=-",
-      "        =      -+"
-    ],
-    [
-      "             #******",
-      "             ***+****",
-      "              +++=*++**",
-      "               -=-===+++*",
-      "                  *=---=+",
-      " ==   :-         =+---===*",
-      "   =+++--++=======---==+=+",
-      "        --++*   -:-=+=++=+",
-      "         -=+  ----***+++++",
-      "          *=--- ***++=+++=+",
-      "            **++++++++=+**",
-      "          **++++****++***#",
-      "           -=***   *+++**",
-      "          =-=*     *+++*",
-      "           =-=       =-=",
-      "            =-=        --",
-      "           @=*         --*",
-      "                       @"
-    ]
-  ],
-  MYSTIC: [
-    [
-      " ---.",
-      "   :.-",
-      "  :.-=",
-      "  ===+"
-    ],
-    [
-      " -- :::",
-      "  -  =-.:",
-      "  = :.:.-",
-      "  =-:...-",
-      "    ..-++",
-      "    ----="
-    ],
-    [
-      " ---   .:.:",
-      "  =-  ----..",
-      "   -   +-=...",
-      "   -   :.-..-=",
-      "   =  ::.:..:=",
-      "   ==--.....-=",
-      "    - ...:++*+",
-      "    = ...::::-",
-      "      *-+++==#"
-    ],
-    [
-      "  ---    ...:",
-      "- = -  --::-::",
-      "   =-    *=+=..:",
-      "    -    =---...-",
-      "    -    ..:-..:-=",
-      "    =    :..:..:-=",
-      "    ==-::.......-=",
-      "     ==-:...-::++",
-      "     -  ....=**++",
-      "     = -....::::-",
-      "        -:-------",
-      "       @#*@@@@#*@@@"
-    ],
-    [
-      "  ------       ....",
-      "- - = - =   ....::..:",
-      "    -  -   :==:.--.:::",
-      "     --=      *==++:...:",
-      "      -       **+=+=.....-",
-      "      -       =-.::-....:-",
-      "      --     :...:-:...:--=",
-      "       =      :..:-:...:--=",
-      "       =     -....::....--=",
-      "       -   :::....:.....:-=",
-      "       ==+::--.....:....:-=",
-      "        =*-=-......-:.:+*+=",
-      "        -   ......-+******+",
-      "        -  =......-=+*+=--",
-      "        -   ......:..:::--",
-      "         =  :......:..:::-",
-      "         +  %=-+#%%%%#*-*#",
-      "          @@@@@@@@@@@@##@@@@"
-    ]
-  ],
-  NEMESIS: [
-    [
-      " .-=",
-      " ==*+",
-      " ==++",
-      "=+*"
-    ],
-    [
-      "  :.:-",
-      "  .-=+*",
-      "  ==+*++",
-      " ====*++",
-      "+  ===",
-      " =++"
-    ],
-    [
-      "       :",
-      "   ..:-=+",
-      "   -.-==*+*",
-      "   =-+++*+++",
-      "  =++==***++",
-      "  =====+*+++",
-      " +  =-===",
-      "+=-  -= --",
-      "   *#%"
-    ],
-    [
-      "          -",
-      "    .:..:--",
-      "     .:-===*+",
-      "     .:===+*+*+",
-      "    =-==++**+++",
-      "   =+++==+***+++",
-      "   ======+***+++",
-      "   +=+====+**+++",
-      "  +*  =-===+",
-      "++      == --",
-      " ===-=---",
-      "      @@@@"
-    ],
-    [
-      "               :",
-      "     :         :-",
-      "      ..:...::-",
-      "       :..=:====+* *",
-      "        .::=====+*+*",
-      "       -.:-====+***+*+",
-      "      +-.-====++**++*++",
-      "      +===+++++*+**++*+",
-      "     =+**+====+*+**++++*",
-      "    =========+**+**+++++",
-      "    ===++=====+****+++++",
-      "     +=========+***++++*",
-      "    +*  ==--====++*",
-      "  ++      =-======",
-      "++=          == =--===",
-      " ==----------=",
-      "     =====",
-      "      @@@@@@@@@@@@@@@"
-    ]
-  ],
-  ORB_WALKER: [
-    [
-      "   --=+=",
-      "  :---=++",
-      "- ---=++=*",
-      "=*@*###+="
-    ],
-    [
-      "      --==",
-      "    ----=+++",
-      "  ::------=++",
-      "   -=---===+= *",
-      "--= =-===+*--=",
-      "#*@@@%@@@@@**#"
-    ],
-    [
-      "         ---",
-      "        -----+++==",
-      "      -------=++*+=",
-      "    -:----------=*++",
-      "   -:::-:---=====+++",
-      "    --==-=======++*= **",
-      ":---  -=----==+*+=:-+#",
-      "-==*  @*=+******#-=--",
-      "@#*@@@@@@@@@@@@@@***%"
-    ],
-    [
-      "            ---",
-      "           -----=====",
-      "         --=-----+**++==",
-      "        ----------=++*++=",
-      "      -:-------------=*++=",
-      "     ::::=------======+++=",
-      "     -:--+------======++*=  *",
-      " :-   ---=-----======++*== +*",
-      ":----   -=-------=++**=-::=#%",
-      ":-===    *====+++++++*-----",
-      " +=*@@@@@@@#@@@@@@@@@@#===+",
-      " @%%@@@@@@@@@@@@@@@@@@%*%@@@"
-    ],
-    [
-      "                   ---",
-      "                  -=---",
-      "                --=------=====-=*",
-      "              ---=-----:-+****++=-+",
-      "             ---=------:--=+**+**+=-+",
-      "           -----=:-----------==+*+++=+",
-      "         --:---=-----------=-::-+*++*=+",
-      "        -::::--=:---------=====--+*+++=",
-      "       :::::::+:--------========-=*=++=",
-      "       =-::--==:::------=========++=**-   *",
-      "         ----*====++++++++++*+++++++#==  +**",
-      "  :-      ---+-:-::------------=+**#-:+  +**",
-      " :----=     --+:----------==++****=::::+@#%@@",
-      "::-----=     -=-----=====+****++=::------",
-      ":-====+      @#=-===+**++===++*#%+:-=---:",
-      " ====*@@@@@@@@@@##%@@@@@@@@@@@@@@%-=====",
-      "@@%*+%@@@@@@@@@@@@@@@@@@@@@@@@@@@@+++*#@@@",
-      "       @@@@@@@@@@@@@@@@@@@@@@@@@@@%@@@@@"
-    ]
-  ],
-  POINTY: [
-    [
-      "  **#",
-      "- **++#",
-      " :  =###",
-      "  ++####"
-    ],
-    [
-      "   ** #",
-      "   ***#",
-      "-: ***+=##",
-      " .:   -*###",
-      "  :=+=+####",
-      "   #+##%###*"
-    ],
-    [
-      "      *  ##",
-      "     **#*#",
-      "     ****#",
-      "-    *****+=*#",
-      "-:.   ++ #--#####",
-      "  .:=     =#######",
-      "   ::=++=-*######",
-      "    -=--=* #***+==",
-      "    @%*%##@%##%%@#*"
-    ],
-    [
-      "       **    #",
-      "       **# **#",
-      "       *****#",
-      "      *****#",
-      "-     ********++##",
-      "--.:   *++**#=-=####",
-      " :..-        --*#######",
-      "   :.-=     -=########",
-      "    :: =+++--*########",
-      "      -===-+  ######",
-      "      %+=+#**%%**+*****=",
-      "      @@@@@@@@@@@@@@@@@%@"
-    ],
-    [
-      "            *       #",
-      "           **#     *#",
-      "           ***#  **##",
-      "          *****#**##",
-      "          ********##",
-      "          *******##",
-      "          ***#**#***##**###",
-      "--  :     #**##***+#+---+####",
-      "---..       +++*  ##=---*######",
-      " -...:              =--+##########",
-      "   :..:-            --+#############",
-      "    -..:==         --+##%#########",
-      "      ::: ==++*++=-:-#############",
-      "       ::-  =+*+=--=############",
-      "         --=+  --=*   ########",
-      "         ==----=  ** ###***++++=====+",
-      "        @@@#*+%@****%@@#****##%%%%%*=@",
-      "         @@@@@@@@@@@@@@@@@@@@@@@@@@%%@"
-    ]
-  ],
-  RED_LOUSE: [
-    [
-      " **++*",
-      "*==---=+=",
-      "++==-===:-+",
-      "++++-+++-++*"
-    ],
-    [
-      " +*#  =+**",
-      "* +++====+",
-      "+*==-::::=++==",
-      "+++==---==+-::-=",
-      "++++++--=++=--=++",
-      " ++*++==***+==***#"
-    ],
-    [
-      "   **#** =+++**",
-      " ***#   +=+*",
-      "*  -++++===-=++",
-      "+* -=--::::::-=+++=+",
-      " ++=-+=-::::-=++--::==",
-      "++++-++==--++-=+-::::-=",
-      " ++++++++-:-=++++=:--=++*",
-      " +++++++=--+*++*+=--++++*%",
-      "  ###%##   *#      ###%"
-    ],
-    [
-      "    +****   -++#=**#",
-      "  ++**%  ## =+=*#",
-      "+*#   =-====+*%",
-      "*%  -=*#*+=-----=+++*",
-      " *  -+---::::::::-=+++++=*",
-      " +#+=-=+=--:::::-=+++==-::=",
-      " ++++=-+=--::::-=-=+=-::::---=",
-      " ++++==+++++-:=*=-==+=-:::---*%",
-      " ++++++++++=::-=++++++=-::--=++*",
-      " +++++++++=-:-=++++++==---=+++++*",
-      "  ++******#**++*%#*###**+++***##%"
-    ],
-    [
-      "      ++****     -=+  =+**#",
-      "    ++#*#  ***# ==*+++*%",
-      "  +***#*%        +=+#%",
-      "+*#%    ----=====*#%",
-      "+#    --+##%%#*=-=----=+*++",
-      " *%  --#+-----::::::::==--+++++++++",
-      " +*% =-=--=--:::::::::::-++++++===*#",
-      "  +%+==-=++=---::::::--=++++====-::-*",
-      " ++*+++=-++=--:::::::-===+++-:::::----=+",
-      " ++=+++=-+++====--:-+#+---=+=::::::-:::-*%",
-      " ++++++==+++++++-:-==--====++=-::::---=+%",
-      " +++++++++++++++-::--=+++++++++-:::----+++*",
-      "  ++++++++++++=-::--=++++++++=-::--=+++++++*%",
-      "  +++++++++++*+==--=***+++***++=---=++++++**#",
-      "   *****####*%    *++#           #*+#####%"
-    ]
-  ],
-  RED_SLAVER: [
-    [
-      "    *#*",
-      "    +#**",
-      "     **+="
-    ],
-    [
-      "      ****",
-      "       ##**",
-      "   =  = #**",
-      "        ***+=",
-      "        *++=++="
-    ],
-    [
-      "        *****",
-      "         +*##**",
-      "          *##***",
-      "         == #***",
-      "     =     *#****",
-      "            +#++==-",
-      "            *++ ==*+=+"
-    ],
-    [
-      "           *****",
-      "           *+**#***",
-      "             *###***",
-      "             *###***#",
-      "            == ##****",
-      "   =====   ==  ##*****  +",
-      "               #*#***+=",
-      "                = ==-=-=-==",
-      "               %*+** ==*+*+=+="
-    ],
-    [
-      "               ****",
-      "               **********",
-      "               #+=**##****",
-      "                  *###*****",
-      "                 **####****#",
-      "                 =+# ##*****",
-      "         =      ==   ##******",
-      "  = =======    ==   *##******   +",
-      "                     ###*****=",
-      "                     *+#*+-*+=-==",
-      "                      == ==--=========",
-      "                    @#+=%+* ===+*=#+++*=-- -"
-    ]
-  ],
-  REPTOMANCER: [
-    [
-      "  ==",
-      "  ===",
-      " =++",
-      " *#%"
-    ],
-    [
-      "   ===",
-      "    ===",
-      "   =====",
-      "   ===",
-      " ==**#",
-      "  **@%@"
-    ],
-    [
-      "     -===",
-      "    =====+",
-      "     ======",
-      "    ==--+===",
-      "     +===",
-      "    ===+=",
-      "  ===**#*",
-      "  ==+*#%#%",
-      "  @#**@@"
-    ],
-    [
-      "      :====+",
-      "     ======+",
-      "        ====",
-      "      ==-===+==",
-      "     ====-+=-==",
-      "     =+====-",
-      "     =+===-+",
-      "    -=+++*=",
-      "   -++***#*#",
-      "   ++++*% ##@@",
-      "    #*+%@@@",
-      "@@@@%@@@@"
-    ],
-    [
-      "          ::+===+",
-      "         =-=+=====",
-      "        =========+",
-      "        -   =--+==",
-      "           =====-====",
-      "         ====-====++===",
-      "        ++=----=+++-===",
-      "        ===+===+=---===",
-      "          =======-",
-      "         ++===--=+",
-      "        ====+++=-",
-      "      --++++=***",
-      "     ++==+** ###*",
-      "    --=+ ***#*##*##",
-      "     +=++***    ##@@@",
-      "        ++* @@@@%@@@@@@",
-      " @@@@@*****@@@@",
-      "@@@@@@%@@@@@@"
-    ]
-  ],
-  REPULSOR: [
-    [
-      " :: :",
-      ".:--:--",
-      "-===="
-    ],
-    [
-      "  ::  :",
-      ":.:-::.::",
-      "..:::-::--",
-      ":-=+=+=-=",
-      "  -+  ="
-    ],
-    [
-      "   :::",
-      " :.:: : :.-",
-      ":.::--:::..-:-*",
-      "..:::--:::.-:::",
-      ":::---== =:-==",
-      " --==*= ===",
-      "   -=+   =+"
-    ],
-    [
-      "     :.:",
-      "   :.::     .-",
-      " :.::-=-.  ..:=",
-      ":..::--=-: :..::::+*",
-      "...::::--:--:..-::::",
-      ":..::::---- =:.=---",
-      " :-===+ +=  =--++",
-      "  --==+ -= =-=+",
-      "    -==     =+",
-      "       +"
-    ],
-    [
-      "         ..:",
-      "      ::.::        :=",
-      "    :..:::        ..-",
-      "  -..::::=  ::   ...:=",
-      " :...:::-= :::  :....:+:::",
-      "-...::::--+ =:: - :...--:::=+*",
-      ":...:::::---=::-   ...:=:::-",
-      ":....:::::::::::::-:...=-:::::-=",
-      "-......:::::--==   =-::=--==",
-      " :::-=====+  +=+   =-:-+===",
-      "  -:-====+**+-=  ==---+",
-      "   ---===+* =-   =-==+",
-      "     ---=++  =*   ==+",
-      "        ===+       +*",
-      "",
-      "",
-      "",
-      "                @"
-    ]
-  ],
-  ROMEO: [
-    [
-      " **",
-      " ###",
-      " +**",
-      " ***"
-    ],
-    [
-      "  #",
-      "  **#",
-      "  ####",
-      "  +**#",
-      " ++++",
-      " %*@*"
-    ],
-    [
-      "   *",
-      "  ****",
-      "   ***##",
-      "   ######",
-      "   ######",
-      "   ++***#",
-      "  ++++++",
-      "  ++* ++",
-      "   ** %*"
-    ],
-    [
-      "    *",
-      "  ***###",
-      "   **++##",
-      "    ##*####",
-      "    #######",
-      "     #######",
-      "     *#####",
-      "   =++++++*",
-      "   +++*+++*",
-      "   ++*  ++",
-      "   ***  **",
-      " @@%##@@%*@@@@"
-    ],
-    [
-      "      *#",
-      "      *#%",
-      "   ****#####",
-      "    #***++*",
-      "      *+++*####",
-      "      ##########",
-      "      ###########",
-      "       ##########",
-      "       ##########",
-      "       ##########",
-      "      ++++***#*#",
-      "    ==+++++++++*",
-      "   = ++++*+++++*",
-      "     +++** +++**",
-      "     ++*    *++",
-      "     +**     **",
-      "  @@@%#**@@@@**@@@@",
-      "  @@@%###%@@%##@@@@"
-    ]
-  ],
-  SENTRY: [
-    [
-      " -",
-      "::-",
-      " -=",
-      " ="
-    ],
-    [
-      " --",
-      "::-=",
-      " :-=",
-      " -=+",
-      "  ="
-    ],
-    [
-      "   :-",
-      "  -:-",
-      " :::--",
-      "::::--=",
-      "  ::-",
-      " ---==",
-      "  -:=+",
-      "   :=",
-      "   +*"
-    ],
-    [
-      "    :-",
-      "   -:-=",
-      "  --:--",
-      " ::::--=",
-      ":::::--==",
-      "  ..:--",
-      " -=--=-=",
-      "  ---==+",
-      "   -:=+",
-      "    :=+",
-      "    =+",
-      "    %#"
-    ],
-    [
-      "      ::",
-      "     -:--",
-      "     -:--=",
-      "    --:---",
-      "   ::::---=",
-      "  :::::---==",
-      ":.:::.:---==",
-      "  .::.:---==",
-      "     ::-:-",
-      "  -==--=--==",
-      "  -:--=====+",
-      "   =-:.-=++",
-      "    =-:-++",
-      "     -:-++",
-      "      --+",
-      "      ++*",
-      "       *%"
-    ]
-  ],
-  SHELLED_PARASITE: [
-    [
-      "   -::--=",
-      "   -==--=",
-      " = -====  =",
-      " * @@@@@@%+"
-    ],
-    [
-      "      ::::---",
-      "    -::::-==-+",
-      "    -++++=--=",
-      "  = -==+==-== ==",
-      " =    +++**    =",
-      " *#@@@@@@@@@@@#+#"
-    ],
-    [
-      "         ::::::---=",
-      "       -:::::--=--=",
-      "      -:::::::----==",
-      "      -=++===:----=",
-      "   ===--+*###*+===++==",
-      "  =   ---------==    ==",
-      "  =      =+++*       =+",
-      "  =*%@@@@@@@@@@@@@@@%++*",
-      " %%  @@@@@@@@@@@@@@@#%*#%"
-    ],
-    [
-      "             :::::::----=",
-      "          =-::::::-----=",
-      "         ::::::::--+=====+",
-      "        -:::::::::::----=",
-      "        --++===--:------",
-      "       --=*#%#%%%##=-+=+++=",
-      "    ==  ----==+==------=   ==",
-      "   =     ==---------=       =+",
-      "   =        ==++=+          =+",
-      "   =    @@@@@@@@@@@@@@@@@   =+",
-      " @*##%@@@@@@@@@@@@@@@@@@@@%*++##@",
-      "        @@@@@@@@@@@@@@@@@@@@@"
-    ],
-    [
-      "                  :::::::::---==-+",
-      "               +::::::::--:::----",
-      "             -:::::::::---=-----=",
-      "            -:::::::::----+=======+=",
-      "           -::::::::::::::-------   ++",
-      "          --:-:-:-:-:::::--------",
-      "            -**#**+*+=+-:-::-=--=",
-      "         =---=*##%#%%%%%##===+=++====",
-      "     ====+-----==*+**++==----=-=    +==",
-      "    ==     -----------------==        ==",
-      "    =        =+=---=---=====          ==",
-      "    =            ==*++=               =+",
-      "    =+       @@@@@@@@@@@@@@@@@@@@     =+",
-      "  #+=+*@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%*++*#",
-      " @@*@@%%@@@@@@@@@@@@@@@@@@@@@@@@@@@@*#**+##%@",
-      "           @@@@@@@@@@@@@@@@@@   @@@@@"
-    ]
-  ],
-  SHIELD_GREMLIN: [
-    [
-      "  --",
-      " ==-",
-      " =-=",
-      "  +="
-    ],
-    [
-      "   :-",
-      "=  =:",
-      " ===-=",
-      "  --==",
-      "    -=",
-      "  #  +"
-    ],
-    [
-      "    =::=++",
-      "=    --",
-      "==    -:",
-      "  =++=:-=",
-      "  +-=====",
-      "   =--=+",
-      "    --=-=",
-      "    =  - -=",
-      "    *  %+"
-    ],
-    [
-      "      -:-==++",
-      "=     -::=",
-      "-      =-",
-      " -=    -::",
-      "  ==+++-::==",
-      "   =-=+==-=",
-      "   +=---=+=",
-      "      --=++",
-      "     =-  -=+",
-      "     =   -  -=",
-      "     +    =",
-      "    @%    *"
-    ],
-    [
-      "          -:-=    ++",
-      "=     +++-:::-==+++",
-      "=+       -::--",
-      "==        =+--",
-      " -=         =:=",
-      "  --+      ::::",
-      "   =-=+++ =::::=+=",
-      "    =-==+++====--",
-      "      --=++==--=",
-      "    ++=-----==+=",
-      "       ==--=+++=",
-      "         ---==++",
-      "        =:=  --=+*",
-      "        --   =- -===",
-      "        =     -=   -",
-      "        =      =",
-      "    @@@*+@@@@@@=+@@"
-    ]
-  ],
-  SLIME_BOSS: [
-    [
-      "  ....=+",
-      " ::..::.:",
-      ".:+*++=:::",
-      " ===+=+--"
-    ],
-    [
-      "    .....+#",
-      "  ..........:",
-      " .:-:...-:..::",
-      "..:==*+==-:.::",
-      "::=+******+:::",
-      "  =-----===-=*"
-    ],
-    [
-      "       ...::.:#%%",
-      "     .........:=+=",
-      "    ..............:",
-      "  ...:-.....-:.....:",
-      " ..:--..::...---:.:::",
-      "....-+=###=**=--..::::",
-      " .::*#*#######*#-:::::",
-      " -:-=-++=+++++*+=-:::=",
-      "    +=-------======*"
-    ],
-    [
-      "            :::::.=%%%%",
-      "        ...........=*#%%",
-      "      :..............::::",
-      "     ...:.......:........:",
-      "   :....=.......--........:",
-      "  ..::-+:........-=-.....:::",
-      " ...:-:..:--==.-...--::.:::::",
-      " .....+*++###*-#**===:...::::-",
-      " ...-=##**########**#*:.::::::",
-      " :.:-+*=*#******#*###*=-:::::",
-      "  *-::::=----===--+=+=-::::-+",
-      "      #*+===============+#"
-    ],
-    [
-      "                            %#%%%%",
-      "             ..............:*%##%%%",
-      "           ..................-+*#%%",
-      "          .....................:::::",
-      "        :............................:",
-      "       :....::..........:.............:",
-      "     :......=:..........-=.............:",
-      "   :......:++............==:...........::",
-      "  :...:--+*=..............-++-:.....::::::",
-      "  ....:--:.....::---:.:.....:-=-::..:::::::",
-      " ........:-++:######=:+#-+-:........:::::::-",
-      " .......:*##*:######*-*####*-#*-.....:::::::",
-      " :....::+####+#############*=###=:..::::::::",
-      "  ...--:*#*#####################+--::::::::-",
-      "  :..:=-#*:+****+*********=####*-++::::::::",
-      "    =:.:::::=---:=-===+=-=-*+=+-+-:::::::-*",
-      "    @@@*+---::::::::::::::::::--------=+%@",
-      "                            @@"
-    ]
-  ],
-  SNAKE_PLANT: [
-    [
-      "  -:",
-      "  -=",
-      ": :--",
-      " *++*#"
-    ],
-    [
-      "    :.",
-      "   ---",
-      "   :-- -",
-      ":: :::-",
-      "  ====+*+",
-      " #**+*##"
-    ],
-    [
-      "       ..",
-      "     ---    :",
-      "    :-=--   :",
-      "    ::-==  :",
-      " -  - :::-=   =",
-      "::  :::--:",
-      ":  +--====*+=-",
-      "  @++++++***#",
-      "  ******###"
-    ],
-    [
-      "         ....::",
-      "        --     :",
-      "      :-----    :",
-      "      :-=---    :",
-      "  ::::-:-==+   :",
-      "  -   - ---:::-   =",
-      "  -   -:::::-=     =",
-      ":::   :::--::- :-  =",
-      "::   ---====-+*=--",
-      "    ++=====++***%",
-      " @@#*++++++****%#%",
-      "   **###%%@@"
-    ],
-    [
-      "              .....::",
-      "              ...:    ::",
-      "           =----        ::",
-      "         -:-------       :",
-      "         ::===----       :",
-      "         -:-=====-=      :",
-      "     ::: --::--===      .",
-      "   :-   :  --====     ::",
-      "   -     :   --=-: .::-+++===",
-      "   -     :- :::::::-++       ==",
-      "    -    --:::::::::-",
-      "::::-    :::::---:::-         =",
-      ":::.    :::--=====-:-  ------==",
-      "::    + =:-======+===**   --",
-      "      +++=========++*****@",
-      " @@@@@#+++++==+==+******###@@",
-      "  @@@#++++**++++*##****#@%#@",
-      "     +****#*#%#%@@@%@@"
-    ]
-  ],
-  SNEAKY_GREMLIN: [
-    [
-      "   =*+-",
-      "    ***",
-      "     ***",
-      "    # %"
-    ],
-    [
-      "    ==**=--",
-      "      ++*",
-      " -     #**+",
-      "     +##***+",
-      "       ##**",
-      "      %% @%"
-    ],
-    [
-      "      =-=+**+-:--",
-      "      =+ ****++==",
-      "         +=+=**",
-      "  :        ##**+",
-      "   :-      ##***++",
-      "     :-=+###**+**+",
-      "            ******",
-      "           #%   *",
-      "          %%@@ @%%"
-    ],
-    [
-      "         --=+****-:---",
-      "        ====****+==---=",
-      "            ***++**",
-      " :          *=*+=***",
-      "  :-          ###****",
-      "   :::          #***+++",
-      "     -::==-######*****+*",
-      "          *=##  **++***+",
-      "                ********",
-      "               **    *#",
-      "            @%##@@@@%##"
-    ],
-    [
-      "             =--=+ #*****=------",
-      "            =----=******+-:::::--",
-      "            ==+*++******+==+===-+",
-      "                  **********",
-      "                  *--**-:+**",
-      " :.-               ++********",
-      "   :::              #####******",
-      "     -                   #***+++",
-      "      ::-              ##*******++",
-      "        ::  +--     #####********+*",
-      "          ::- +==*##### ***++****++",
-      "                        ***+++***+=*",
-      "                       ****++******",
-      "                      #**********",
-      "                      *#       #*",
-      "                 @@@##*%@@@@@@%*%%",
-      "              @@@@@@%@@@@@@@  @@#%@"
-    ]
-  ],
-  SNECKO: [
-    [
-      "   ::--",
-      "   :---",
-      "    :----",
-      " *++====+"
-    ],
-    [
-      "      :::-",
-      "    :::---",
-      "    :: :--",
-      "      ::--=--",
-      "    -=::---:-+",
-      " *++++*+==+++%"
-    ],
-    [
-      "          :::::",
-      "        :::----=",
-      "      ::::: =--",
-      "      :::- ----",
-      "       -   :-:=",
-      "          ::-:-==--:",
-      "       -=-::-::::::--",
-      "  ========:-------:=%@",
-      " *##****+##++++***-*#@"
-    ],
-    [
-      "              :::::",
-      "            ::::----",
-      "         :::::-==---",
-      "        ::::-:- =--=",
-      "        ::::-  ----",
-      "        ---   ::---",
-      "              ::-:-    -",
-      "             ::--::-=--:-::",
-      "         --=-::--:-::::.:--",
-      "       ==--=-::--------::=*",
-      " ++++===++=+%=------====-%@@@@",
-      "        #**%*%@@%%% @%**-**@@"
-    ],
-    [
-      "                     :::::::-",
-      "                   -:::::::::-",
-      "                  :::::-------",
-      "              :::::::-===----=",
-      "             ::::::::-  ==---=",
-      "            -:::::-:-   ==---+",
-      "            :::--.--   --=--=",
-      "            -::::-    -:-=--=",
-      "             --      :::--:-+",
-      "             =       .::--:-+",
-      "            +       :.::=::-=+=====--::",
-      "                   :.::--:::------::---:",
-      "             ----=-.:::--::::::::::.:--:-",
-      "             -:-==-::::--::-::----:::---+",
-      "           ====-=+=:::--=----------::-=#@@",
-      "  ============++-#%+----------------:*@@@@@@@",
-      " %#%@@@#*******==+#*%*++++++++****#=:*##@@@",
-      "              *@@@             @#*%@+=#+#@"
-    ]
-  ],
-  SPHERIC_GUARDIAN: [
-    [
-      "     :",
-      "-:.::",
-      "::--="
-    ],
-    [
-      "      ::",
-      " :::::",
-      ":-:..:-",
-      ":::---",
-      "  -="
-    ],
-    [
-      "         ..:",
-      "    =     -",
-      " -::..:::",
-      ":--::..::-",
-      "-::.:.:--=",
-      " :::=-=-=",
-      "   --==",
-      "",
-      "  @@@@@@@"
-    ],
-    [
-      "             ...:",
-      "             :::-",
-      "    ===",
-      "  -::....:::-",
-      ":--:::.....::-",
-      "-.:-::::..:::-",
-      "---:..:.::---=",
-      " :...:=-----=+",
-      "  -===-=====",
-      "",
-      "",
-      "    @@@@@"
-    ],
-    [
-      "                   .....-",
-      "                   ...:.-",
-      "                    ----=",
-      "       --=",
-      "    =---::::::::-",
-      "  --:.........:.::-",
-      " :=:-:..........:::=",
-      "=.:--==-:::....:::::",
-      "=:.:-::.:::...::::--+",
-      "----::..::..:::---==+",
-      " :.......:--:----===",
-      "  ::...:-==-===--==",
-      "   --=+==--======",
-      "      -:-=====",
-      "",
-      "",
-      "",
-      "  @@@@@@@@@@@@@@@@@"
-    ]
-  ],
-  SPIKER: [
-    [
-      "==++",
-      "++++*",
-      "++*+"
-    ],
-    [
-      "===+++",
-      "=+++++*",
-      "=++++*#",
-      " ++*+*"
-    ],
-    [
-      "      ++*",
-      "=====++++",
-      " =+++++++**",
-      "==++==+++**",
-      "  ++++++*#",
-      " ++++**+*",
-      "       +"
-    ],
-    [
-      "        +=*",
-      "======+++++*",
-      "+++++++++++*",
-      " =++++=+++=***",
-      "==++====+++**#",
-      "  ++**+++++*#",
-      " ++==++++++*",
-      " ++******++*"
-    ],
-    [
-      "             +=*",
-      "          *+++=+*",
-      "=========++++++++*",
-      " ++++++==++++++=+*",
-      "  +++++++++++++=+**",
-      " =-=++++====+++=+****",
-      "===+++=======+==****",
-      "*++++***+==+++==*##",
-      "    ++++****++++**#",
-      "   ++=++++++++++**",
-      "  ===++++****+++**",
-      "   *****##*##+++*",
-      "              +*"
-    ]
-  ],
-  SPIKE_SLIME_L: [
-    [
-      "  ==+=+++",
-      "+++======++",
-      " ++++++++ +"
-    ],
-    [
-      "    +=++++++",
-      "  ++==+=====++",
-      "++++++=+======++",
-      " +++++++++++++ ++"
-    ],
-    [
-      "      ++++++++++",
-      "    +===========+=*",
-      "  ++++==+==========++",
-      "*+=++++++==+========+++",
-      " ++++==++++====+===+**++**",
-      "          ++++***#"
-    ],
-    [
-      "         +++++++++++",
-      "      =+========++===+==#",
-      "     +======+======+=+=+*",
-      "   +++++==++=============++++",
-      " ++=+++++++===+++==========+++#",
-      " ++++=====++=++====++=====+***++#*",
-      "   *++++++++++++==+++++++*   ++*#"
-    ],
-    [
-      "             +++++++++++++",
-      "          ++=======+++=++==++*",
-      "        ====================+===*",
-      "       ++=======+========++=+==++*",
-      "    +++*++=====++=================++*",
-      "+#+++++++*++=+++====================+++=*",
-      " +++==+=+++++======+++====+=========++++*%",
-      " ++++++=======++=++======+++=======++***+++#*#",
-      "   **++++++++++++++++=====++++++++*#   ++++*",
-      "                  *++********#"
-    ]
-  ],
-  SPIKE_SLIME_M: [
-    [
-      "  =======*",
-      " =========+",
-      "==========+*"
-    ],
-    [
-      "   ===========",
-      "   ==========+",
-      " ==+============*",
-      "================+#",
-      "  ++++++++++++*"
-    ],
-    [
-      "     =+========+++==",
-      "     ===============%",
-      "    +==============+#",
-      " ====+=-==+============#",
-      "========================+",
-      "++====================++*",
-      "   #*+++++++++++++**#"
-    ],
-    [
-      "          ==========++",
-      "      ====================#",
-      "      ==================-+%",
-      "     +====================*",
-      "  ====++=--=++================#",
-      "===============================+*",
-      "+===============================*%",
-      " +++=======================++**#",
-      "     #*******++++++++++*###%"
-    ],
-    [
-      "              ============+++",
-      "        ===++=================++==-*%",
-      "        +--======================-=#%",
-      "        ========================-=+%%",
-      "       +===========================#%",
-      "    ====+++=========================+++++",
-      "  =======+++---=+++=====================+#",
-      "==========================================++",
-      "============================================#%",
-      " +======================================++*#%",
-      "   *+++========================-====+**%%%",
-      "        #**********+++++=+++++**###%%",
-      "                      %%%%%%"
-    ]
-  ],
-  SPIKE_SLIME_S: [
-    [
-      "     =+",
-      "   ======",
-      " +========*",
-      "   %%###%"
-    ],
-    [
-      "        =+",
-      "      ======",
-      "    =========+",
-      "  ==+=-========+",
-      "  #*++++++++++*%"
-    ],
-    [
-      "            =+",
-      "           ===+",
-      "        ==========",
-      "      +============+",
-      "    ==+===============",
-      "   =====---===========+",
-      "   @#*++++++++++++++*%@"
-    ],
-    [
-      "                ++",
-      "               ===+",
-      "             =--===+++",
-      "          +============+",
-      "        +===============+",
-      "      ++==================+",
-      "    +===++----===============+",
-      "    +=======================++@@",
-      "   @@@#*+++++++++++===+++*#@@@",
-      "                @@@"
-    ],
-    [
-      "                      ++",
-      "                    *===+",
-      "                   +=-===+*",
-      "                 +=--======++*",
-      "              *==---==========+*",
-      "            *+=-================+",
-      "           +=====================+*",
-      "        +++========================++",
-      "      =====++=--=======================+",
-      "     +=====+++=:::--=++=================+",
-      "   @@#+=============================++++#@@@@",
-      "    @@@@%#*+++++++++++=========+++*#@@@@@",
-      "             @@@@@@@@@@@%%@@@@@@@@"
-    ]
-  ],
-  SPIRE_GROWTH: [
-    [
-      " ======",
-      "==    ==",
-      " =   ==+",
-      " +*#+=* +"
-    ],
-    [
-      "   =======",
-      "  ==   ====",
-      "===     ===",
-      "  =+   ===+",
-      "  =   ===+  +",
-      "  *+ #+++# **"
-    ],
-    [
-      "      +=======",
-      "   ============+",
-      "=  ==       =====",
-      "====         ====",
-      "            =====",
-      "    ++     ====++",
-      "   =+     ====+   +",
-      "   ==+   ====+*   ++",
-      "   @**%@#**++*#@@%*#"
-    ],
-    [
-      "        ++===++",
-      "     ==============+",
-      "    ====     =======+",
-      "=  ====          ===-=",
-      "======           =====",
-      "                ======",
-      "               ======+",
-      "    +=++=    ======++",
-      "    ==      ======+*   ++",
-      "    ==+    ======+**    +*",
-      "     +=+  #+=====+*%   =+",
-      "    @%#%@@@%####*##%@ @##"
-    ],
-    [
-      "               ===+",
-      "         ++++==============+",
-      "       +=====================+",
-      "      +=====       ===========+",
-      "+    =====              =====-==",
-      "=+   =====               ==-===-=+",
-      "========+                 =======",
-      "  =====                  ========+",
-      "                        =========",
-      "                       ========++",
-      "         ++          ==========+",
-      "      +==+++=       =========+++",
-      "     +==+   =      ========++*     +",
-      "      ===         =========+++      ++",
-      "       ==+*      =========+***      ++",
-      "       +===*    +========++*#      =+*",
-      "     @@%***#@@@@#*+++++++++**%@@@@#++#",
-      "                @@@%%%%####%%@   @@%%@"
-    ]
-  ],
-  SPIRE_SHIELD: [
-    [
-      "     ===-",
-      "   +**+==",
-      "  **** +=",
-      " *****#"
-    ],
-    [
-      "        =-=-:",
-      "       ++==--",
-      "    +*****+==",
-      "    **++  *==",
-      "   *****",
-      "%#*###*###@"
-    ],
-    [
-      "            -=-+=-",
-      "            =-==--=",
-      "         *+**===---",
-      "      *+*****#*====",
-      "      **+*+* *#+==-",
-      "     ******      =",
-      "    ********",
-      " *************",
-      "%####%#######%%@"
-    ],
-    [
-      "                ---  *=--",
-      "                =+=--+--::",
-      "              ++*=====-===",
-      "             *+ #*====---:",
-      "         +********#*==-===",
-      "        *++*********#=++--",
-      "        ***++++*   *#==+=",
-      "       ****+**+        ==",
-      "      +*********",
-      "     *****#*******",
-      "  *****************#",
-      "@%%####%#####*####%%%@@"
-    ],
-    [
-      "                        ---   **==--",
-      "                        -===-:++-=--:",
-      "                        =+=--:==---::-",
-      "                     +++*--=====--==+-",
-      "                    ++***+==========-:",
-      "                  **+* ###*=--==-:----",
-      "              +****+***+**##*-==--====",
-      "            *++*************##+=+=*+--",
-      "            ++*+***** +*#*+**##-===---",
-      "           *****+++++**     *##=-++=-",
-      "           *****++**++           ===",
-      "          ************            -",
-      "         +*************",
-      "        **++************",
-      "    *********#*#**********",
-      "  **************************#@@",
-      "@%#####*######****#*****####%%@@@@",
-      "  @@@@@@@@@@@@@@%@@%%%@@@@@@"
-    ]
-  ],
-  SPIRE_SPEAR: [
-    [
-      "        +",
-      "----    *",
-      "      ***",
-      "     #*#*#"
-    ],
-    [
-      "            +",
-      "  ---:-=    *+",
-      "--=         **",
-      "          ***#",
-      "        ******",
-      "    @@ %##%%###"
-    ],
-    [
-      "      :: -  *    *++",
-      " ::----:-==       **",
-      ":--==             **",
-      "                ***#",
-      "              *****",
-      "            *******+",
-      "       @  %##########%@"
-    ],
-    [
-      "                    ****+*",
-      "      -=:::---*****    *++",
-      " :::-------= =          **",
-      ":---==-                ***",
-      "                      ****",
-      "                   *+****#",
-      "                 ++***+**",
-      "                ********++*",
-      "             @#***########*#%@",
-      "    @@@@@@@"
-    ],
-    [
-      "                                          ****",
-      "                               +++******",
-      "           ::    -      +*******+++",
-      "        -==-:::-=:=*****       **++",
-      "   :::-------:-=  =              *+",
-      ":::----=-==:--                  ***",
-      "----                           *****",
-      "                             *****#",
-      "                           ++*****#",
-      "                         *****+***",
-      "                       ++*********",
-      "                     ******+**#*++++",
-      "                   ******************#@@",
-      "         @@@@@@@@@@%#%%%%@%@@@@%%%%%%%%@"
-    ]
-  ],
-  TASKMASTER: [
-    [
-      " **",
-      "++**",
-      " **#*",
-      " +#+"
-    ],
-    [
-      " ***",
-      " *****",
-      "+*+***",
-      "  **#*",
-      " ******",
-      " ** #+"
-    ],
-    [
-      "  ****",
-      " **+***",
-      "    +****",
-      "=++++****",
-      "  ***####",
-      "  #****#**",
-      "  ####****",
-      "  =+* ++*",
-      "  **   **  #"
-    ],
-    [
-      "  *****",
-      "  ******#",
-      "  **+******",
-      "      +*****",
-      "==+  +******",
-      " ***+******#",
-      "    **######",
-      "   #*******+*",
-      "  #######*# *",
-      "   ++***++*#",
-      "   +=    *=   #",
-      "  #+*    #*%"
-    ],
-    [
-      "    * ***+",
-      "   *****+*#**",
-      "  *****+***##",
-      "   ***++*******",
-      "    *+*********++",
-      "        *++**++**#",
-      "==      ++********",
-      " =+++++++**+**+***",
-      "  *****+******####",
-      "       ###########",
-      "      ************#",
-      "     #*#########*++",
-      "    #############*+##",
-      "    ########*+++##*",
-      "    ==++++++++++##          #",
-      "     ==       +==  ###      #",
-      "   %*==@@@@@@@*==#    #%%###",
-      "    #%%"
-    ]
-  ],
-  THE_CHAMP: [
-    [
-      "  +++",
-      " *++++*",
-      "##*==-+",
-      "####**+"
-    ],
-    [
-      "    =+",
-      "   +++++++",
-      "  *+++++***",
-      "   #*+** ++",
-      "####+=-=--+",
-      "###%##@*%%"
-    ],
-    [
-      "      ==+",
-      "     ++++* +*",
-      "    *+**+*+++++",
-      "    *+++++++++**",
-      "    **+*++++#*+++",
-      "    *##=++**  =++",
-      "######+---===  +*",
-      "####*#**# ===:-++",
-      " ####%###@@**@%"
-    ],
-    [
-      "        ---*",
-      "       +++=+*",
-      "       +++****++++=+",
-      "     **+++++*++++=+*",
-      "     *+++=+*++++++**",
-      "      *++**+===******",
-      "      *##+++***# +++++",
-      "  ##  ###===+*+=  =++*",
-      "########=--::---=   +*",
-      "#####**#+*#  ==--:--+*",
-      "############  #+#   +",
-      "  ###%%%%##%@@%*%@@@"
-    ],
-    [
-      "             ----",
-      "           ++==++*#",
-      "          =++++==+*#",
-      "           +++++****++++*++=",
-      "         **++****+**++++++=+++",
-      "        **+++++=++*++++=+==+*",
-      "       *#++++==++*++=++++****#",
-      "        #*+++++++++++=****+****",
-      "        *#*==+**+++===+*#**+***+",
-      "         *###*+++*****#   +++++++",
-      "        **### +=++++**#    ==++++",
-      "   ####  #### -===++*+==    +++**",
-      " ###########=-:::::-====+    +=+*",
-      "############++++-----:::-::- =+*#",
-      "#######*+*##+**#    *+===---:=*++",
-      "#######%%%#%##*###    ++#   =*=+",
-      "  #############*#@@@@@*+#@@%%",
-      "     #%%%%%%%%%%@@@@@@#*#@@@@@"
-    ]
-  ],
-  THE_COLLECTOR: [
-    [
-      "  ##*",
-      " *##*",
-      " *#**",
-      " #"
-    ],
-    [
-      "    *#*",
-      " = *#%**",
-      "  **##**",
-      " +*##***#",
-      "  *#*+",
-      "  #  +"
-    ],
-    [
-      "      *#**",
-      "  =  +#%%**",
-      "  =  *#%%***",
-      "  =*#*#%#***",
-      "   +**#*****#",
-      "  +**#%***#**",
-      "   +###+*%  +",
-      "   **  =#",
-      "   #   ="
-    ],
-    [
-      "        *#*+",
-      "       +#%%***",
-      "  === **%%%%+**",
-      "   =  **%%%#+**",
-      "   =+#**%%%****",
-      "   +*#*#%#******",
-      "  +++*##%****#**@",
-      "   +*####***###+#",
-      "    +**#*=+#",
-      "    **#  =*",
-      "    *#   =*",
-      "         =+"
-    ],
-    [
-      "            ***++*",
-      "           **#%%*+**",
-      "     +    *+#%%%%*+**",
-      " === ==   **#%%%%%+***",
-      "   ===    *+#%%%%%+***",
-      "    =+   **+#%%%%#+****",
-      "    =++  **+#%%%%******",
-      "     ++##***#%%%*******",
-      "      + #**##%**********",
-      "     =++**##%#+*****#***#@@",
-      "    +****###%#*****###**#",
-      "     +* ####%*****#   #++%",
-      "      +*#*##**==*#%     +",
-      "     ++*****##==##",
-      "      ***#    =+#",
-      "      *##     =*",
-      "      ###     =+",
-      "              =="
-    ]
-  ],
-  THE_GUARDIAN: [
-    [
-      "  === =",
-      " =  +* =",
-      "=       +",
-      "   +   *"
-    ],
-    [
-      "    ==++ ==",
-      "   == =+ -=",
-      "  -   *** ==-",
-      "===   + +   +=",
-      "    =     = =",
-      "   ***    +*"
-    ],
-    [
-      "       ==     =",
-      "    =+=+ +=++ ==",
-      "    ===+  =*  -=-",
-      "   -     ****  =+--",
-      "== -     +**+    +",
-      " = =   +=    =   =+==",
-      "      ==      +=  ==",
-      "       =       +",
-      "    #+**#     #*##@"
-    ],
-    [
-      "         -==",
-      "        =-=+++=++++==",
-      "      =*==+  ===   -=-",
-      "     +===+    =*   -+--",
-      "    ==        **#    =++-",
-      " =  -=      ** ***   ===-=",
-      "=== ==      ++ *+=     **",
-      " == =     +=      =    == ==",
-      "        ==         +=   =+=",
-      "         +          +=",
-      "         +=         +=",
-      "      #***##%       +***@@"
-    ],
-    [
-      "              ====",
-      "              -===         =+==",
-      "            -=-=* +++=+=+++ +===",
-      "         ==#== +   +===+    -==+-",
-      "         = =-=++    ---*    --* --",
-      "        +=-+=        =#*#   =-*=-=",
-      "       -= =           **#      ===# -=",
-      "       -+         #*##**##*    ==++---",
-      "  =+  --          #**  ****     =-=+=-",
-      " ===   =          =++***++=        **",
-      " ===+ ===        ==+     +==       ++ #*==",
-      "               +==         +=      =-= ===",
-      "             ===             ++     ==++=",
-      "            =+=               ==      ==",
-      "              +=               =",
-      "              +=               =",
-      "         +==++=+**%         @%+=++++",
-      "          #      @%           #%@@@#@@@@"
-    ]
-  ],
-  THE_MAW: [
-    [
-      "-=====+",
-      " **++++",
-      "++=+==++",
-      "   *+"
-    ],
-    [
-      " -=====  =",
-      " ++++===++",
-      "  ***++=+++",
-      "=++==+=+=++",
-      "   +* =",
-      "    * +"
-    ],
-    [
-      "  =======",
-      " -=-==========++",
-      "  +*++++====++",
-      "    ****++===+*+=",
-      " ++**++++++===++",
-      "=+=+=======+==+=+",
-      "   +=+** ==     +++",
-      "       * =",
-      "      *# +"
-    ],
-    [
-      "   ==+=====",
-      " -:=-===++===== ===++",
-      "  ++=============+++",
-      "   +***+++=====++",
-      "     ****#++=====+**+=",
-      "   ++*****+**+====+++",
-      "-=++**=====+======+",
-      " ++=+==++++===++==+++++",
-      "     == **  ==        ++++",
-      "      +  +* =",
-      "        +* ==",
-      "        %#  #%"
-    ],
-    [
-      "       +======+",
-      "  -====+=+++======",
-      " :-.--=:====+++==============+++",
-      "  -+*+-==-=================++*",
-      "   =+***++=-============+++*",
-      "     +*******++========++",
-      "       ******##*=+=======+*#**",
-      "        ******##+#++======++ +==++*",
-      "     ++********++*+*++======+++",
-      "-=+++****+====++=++++======+",
-      "=+++-=+======+=======+====++===+",
-      "  ++++++==++++++++===+++====+++++++",
-      "      *+==** **#   ==           *++++++",
-      "         =   ***  ===",
-      "              +* ==",
-      "             +*  ===",
-      "            #**  #+*"
-    ]
-  ],
-  TIME_EATER: [
-    [
-      "  +++**",
-      " -=**+*",
-      " : **=**",
-      " *+**+**"
-    ],
-    [
-      "     +*+",
-      " -:-++*+**+",
-      "  -=+***=**",
-      "  -  ***-***",
-      "  .-****=***",
-      "  #+**##+***#"
-    ],
-    [
-      "       =  +*",
-      "  :  +*++*++***+",
-      "  =:::+++*+++**+",
-      "  =--=******+++**",
-      "   ==+++****==***",
-      "   -   *****-+****",
-      "  :..  *****-*****",
-      "   +==+*****-******",
-      "    #*######*+***##%"
-    ],
-    [
-      "             *+*",
-      "   :   + +=***+*** *",
-      "    ::-=+*=++*=+****+",
-      "  :=::::+++**+++++**+",
-      "   +-:-+*****+**+**+*#",
-      "     --+++******=-+****",
-      "    ==    ******=-*****",
-      "    :-   #******-=******",
-      "   :..:  *******-+******",
-      "    :: +********-*******",
-      "   @#+===+******-+*******",
-      "         @@@%%%%%+++**#%%%"
-    ],
-    [
-      "                    ++*",
-      "              =+  ***+**",
-      "     :    =***+=*****=*******+",
-      "     :   -=+***=+++*+=+******++",
-      "      ::..:=+++=++**=+++++***++",
-      "= --==:::::-***+****++++*****+*",
-      "    +==:--=+***+***++*******+*##",
-      "     -  - +****+***+***+--++*****",
-      "       ====++=+*********-:=****+**",
-      "      ==       ***#*****--+*******",
-      "       =      **********:-+*******",
-      "     :.:::    *********+:=********",
-      "    -:...:=  **********+:+**#*##**",
-      "     :.:::  ***********=-**********",
-      "       *  +++**********=-***********",
-      "    @%**=---=+*********+-+**********#@",
-      "       @@@@@@@@%%%%%%%%#*==++=**##%%#%@@",
-      "                      @@@@%#%@@"
-    ]
-  ],
-  TORCH_HEAD: [
-    [
-      "  :.-",
-      "==---",
-      " =++=",
-      "  ==="
-    ],
-    [
-      "    ..",
-      "===-..=",
-      "==  +=",
-      "  =+++=",
-      "   ++=",
-      "  += -"
-    ],
-    [
-      "       ..=",
-      "    =-...-=",
-      "=+= =-...:+",
-      "-==  ===-=",
-      "   + =++=-",
-      "   ==++++=",
-      "   + ++++=",
-      "   +-=++-=",
-      "   + == -="
-    ],
-    [
-      "          ..=",
-      "        -...:+",
-      "     -=-.....==",
-      "-++=+ =-.....=",
-      "-=+=+  ==----=",
-      "    =   =**=-",
-      "    +  +++++-=",
-      "    ==++++++==",
-      "    ==++++++==",
-      "    + =+++++==",
-      "    + -=+*=--=",
-      "    +  ==  -="
-    ],
-    [
-      "              :..",
-      "            = ....=*",
-      "        =   :.....:+=",
-      "       --= :.......-+=",
-      "==   =  -==:.......-++",
-      "-=++==+  == :.....:==",
-      "=-++==+   ====-::-==",
-      " ==  ++       ***",
-      "     ==     =+**=--",
-      "     ++   +++++++=--",
-      "      + =+++++++++==",
-      "     --==+++++++++==",
-      "      =+  ++++++++==",
-      "      +   ++++++++==",
-      "      +  -=+++**=-=",
-      "      +  -===  =---=",
-      "      +   ===   --=+",
-      "      *+ --==   --="
-    ]
-  ],
-  TRANSIENT: [
-    [
-      " %    %",
-      " %%%*%%%",
-      " %%%#%%%",
-      " %  %  %"
-    ],
-    [
-      " %%      %%",
-      " %    #  %%%",
-      "  %%%#*%%%%",
-      "  %%%%#%%%%",
-      " %%  %%%   %",
-      " %%   %@  %%@"
-    ],
-    [
-      "  %%          %",
-      "  %%         %%%",
-      " %     %%#%%   %%%",
-      "  %%%%%%*+#%%%%%",
-      "     %%%#*#%%%",
-      "   %%%% %#%  %%%%",
-      " %%%    %%%     %%",
-      " %%     %       %",
-      "@%@%%@@@@%@@@@@@%@@"
-    ],
-    [
-      "   #%%             %%",
-      "   %%             %%%",
-      "  %%              %%%%",
-      " %%       %%#%%%%    %%%%",
-      " %%%%%%%%%##*#%%%%%%%%%",
-      "        %%#*-##%%%",
-      "      %%%%%#*#%%%%%%",
-      "    %%%%%  %#%%    %%%%",
-      "  %%%%     %%%%       %%%",
-      "  %%       %  %       %%",
-      "  %%%       %        %%",
-      "@@%@%%@@@@@@%%@@@@@@%@%@%@"
-    ],
-    [
-      "     %%%%                   %",
-      "    #%%                    %%%%",
-      "    %% %                  %% %%",
-      "   %%%%                    %%%%",
-      "  %%                          %%%%%",
-      "  %%%%%%%    %%%#%*%%%%%%%%%%%%%%%%%",
-      "  %%%%%%%%%%%%%###*##%%%%%%%%%%%%%",
-      "        %%%%%%%##-:*##%%%%",
-      "           %%%%%#*+##%%%%%%",
-      "         %%%%%%%##*##%%%%%%%%",
-      "       %%%%%%%  %%#%%%     %%%%%",
-      "     %%%%%%%    %%#%%%      %%%%%%",
-      "   %%%%%%       %%%%%%          %%%%",
-      "  %%%%          %%  %            %%%",
-      "   %%%           %  %           %%",
-      "    %%%           %           %%%%",
-      " @@%%%%%%  @@@@@@@%%@@@@@@@@@@%@%%@%@@",
-      "@@%@@@%@%@@@@@@@@@@%@@@@@@@         @"
-    ]
-  ],
-  WRITHING_MASS: [
-    [
-      "   ==++=++",
-      "  ==++=*+++",
-      " ++++*+++++"
-    ],
-    [
-      "     =+=++++=++",
-      "    =+++**+++++",
-      "   ====#-:*++*=+",
-      "   ++++****+=+=+",
-      "  *+***++*++*****"
-    ],
-    [
-      "       =++=========++=",
-      "      =+===++++=+*==+",
-      "     ===+++##**+++**++",
-      "     ===+=#+::=#++*++=+",
-      "     +====**+=*#+++*+=+",
-      "   +++++****++++++==*=+=",
-      "  ****#***+++**+++*#*+***"
-    ],
-    [
-      "          =++===========+ +=",
-      "         ==++=++++=*++*+=++++",
-      "        =+++===+++=++==++=++",
-      "       ===++++*%#***++*+**+++",
-      "      ====+==##=::-+#++*++++=",
-      "      +======##=::-+#+++*#+=++",
-      "      ++=++=++**####*+*+=++==+=",
-      "    ++++++******+++===+=++++=++",
-      "  #*#***%***++++++*++++**#**+*+**"
-    ],
-    [
-      "              ==++====  =======",
-      "            ==+++======++=+===+===+++=+",
-      "           ==+=++===+*=*=+*+++**===+++",
-      "          ==+++=====+*++=+=====**+==+=",
-      "         =====+*=++*#%%%#*+*+*++*#**+++=",
-      "         ===+=++=+*%#+=-=+#*++***=*++=+=",
-      "         ===+=+==+%#=:...-=%%+=*+*++===+",
-      "         =====+==+#%*-:::=*%*+++=*#*==++",
-      "         ++=++==+=+**######*+++*++++===++",
-      "      ++++=+++**++*****++++*=**=-==+*==*==",
-      "      +++=+===*+%***++++*+======+++++==++",
-      "   #**%**+#@#+**++++++++++++++++*#%#*+***+***",
-      "                             %"
-    ]
-  ]
-};
-var MONSTER_TINTS = {
-  ACID_SLIME_L: "#bdf043",
-  ACID_SLIME_M: "#c2fb4f",
-  ACID_SLIME_S: "#bdf353",
-  AWAKENED_ONE: "#148aad",
-  BEAR: "#965f2b",
-  BLUE_SLAVER: "#306996",
-  BOOK_OF_STABBING: "#8c7999",
-  BRONZE_AUTOMATON: "#b9a75b",
-  BRONZE_ORB: "#b2a35b",
-  BYRD: "#88966f",
-  CENTURION: "#928f96",
-  CHOSEN: "#368796",
-  CORRUPT_HEART: "#587998",
-  CULTIST: "#3e749d",
-  DAGGER: "#69cb25",
-  DARKLING: "#969683",
-  DECA: "#fa8f2d",
-  DONU: "#75bf71",
-  EXPLODER: "#8cae61",
-  FAT_GREMLIN: "#c17a57",
-  FUNGI_BEAST: "#8a9681",
-  GIANT_HEAD: "#96b59a",
-  GREEN_LOUSE: "#bec500",
-  GREMLIN_LEADER: "#98723e",
-  GREMLIN_NOB: "#ac3233",
-  GREMLIN_WIZARD: "#616796",
-  HEXAGHOST: "#ba599a",
-  JAW_WORM: "#278c9f",
-  LAGAVULIN: "#8f9676",
-  LOOTER: "#918a96",
-  MAD_GREMLIN: "#9d3e41",
-  MUGGER: "#968f7d",
-  MYSTIC: "#c5b3ac",
-  NEMESIS: "#81983a",
-  ORB_WALKER: "#859a4e",
-  POINTY: "#984e30",
-  RED_LOUSE: "#d37d3f",
-  RED_SLAVER: "#984357",
-  REPTOMANCER: "#ba6a34",
-  REPULSOR: "#bec66a",
-  ROMEO: "#965a5a",
-  SENTRY: "#b3b27a",
-  SHELLED_PARASITE: "#968d4c",
-  SHIELD_GREMLIN: "#9387b7",
-  SLIME_BOSS: "#a4ec00",
-  SNAKE_PLANT: "#a1aa38",
-  SNEAKY_GREMLIN: "#a24278",
-  SNECKO: "#a0bf46",
-  SPHERIC_GUARDIAN: "#c7b39d",
-  SPIKER: "#af555d",
-  SPIKE_SLIME_L: "#5a8c96",
-  SPIKE_SLIME_M: "#629696",
-  SPIKE_SLIME_S: "#659694",
-  SPIRE_GROWTH: "#54968c",
-  SPIRE_SHIELD: "#7b8796",
-  SPIRE_SPEAR: "#767896",
-  TASKMASTER: "#b63031",
-  THE_CHAMP: "#73968f",
-  THE_COLLECTOR: "#2e9691",
-  THE_GUARDIAN: "#967f46",
-  THE_MAW: "#5b8696",
-  TIME_EATER: "#964c83",
-  TORCH_HEAD: "#93a76b",
-  TRANSIENT: "#555d96",
-  WRITHING_MASS: "#8f9652"
-};
-
-// src/cli/render/art.ts
-function norm(rows) {
-  const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
-  return { rows: rows.map((r) => r.padEnd(w)), w, h: rows.length };
-}
-var ART_CAMPFIRE = norm([
-  "     (   (",
-  "    )  )  )",
-  "   ( ( ( (",
-  "    \\ \\|/ /",
-  "     \\\\|//",
-  "  ===--o--===",
-  "   //     \\\\"
-]);
-var NEOW_TIERS = [
-  norm([
-    "   .-~~~~~~~~~~~~~~~~",
-    "  /   .-.   o      `-.",
-    " |   ( @ )   \\       |",
-    " |   * * *  -X-      +-",
-    "  \\ ============   _/",
-    "   `-.__________..--~"
-  ]),
-  norm([
-    "     .-~~~~~~~~~~~~~~~",
-    "   .~     .-.   o     `-.",
-    "  /      ( @ )           \\",
-    " |         `-'      \\     |",
-    " |    *  *  *      -X-    +-",
-    "  \\  ================ \\  _/",
-    "   `-.______________..---~"
-  ]),
-  norm([
-    "        .--~~~~~~~~~~~~~~~~~~~~~~~~~",
-    "     .-~                            `--.",
-    "   ./      .-.     o                    \\",
-    "  /       ( @ )                          |",
-    " |         `-'             \\             |",
-    " |          .            --X-            +--",
-    " |       *  *  *            |\\          /",
-    "  \\   ^^^^^^^^^^^^^^^^^               _/",
-    "   \\ ===========================    _/",
-    "    `-.._______________________..--~"
-  ]),
-  norm([
-    "            .---~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-    "        .--~                                      `---.",
-    "     .-~        .-~~-.        ,-.                      `-.",
-    "   ./          (  @@  )      ( o )                        \\",
-    "  /             `-~~-'        `-'                          |",
-    " |                                          \\   ,          |",
-    " |                 .                       --X--           |",
-    " |                                          '   \\          +---",
-    " |         *    *    *                                    /",
-    "  \\                                                     _/",
-    "   \\    ^^^^^^^^^^^^^^^^^^^^^^^^^^^                  _/",
-    "    \\  ==================================        _.-~",
-    "     `-.._______________________________....---~~"
-  ])
-];
-var ART_WHALE = NEOW_TIERS[0];
-function pickNeow(maxW, maxH) {
-  let best = NEOW_TIERS[0];
-  for (const t of NEOW_TIERS) {
-    if (t.w <= maxW && t.h <= maxH)
-      best = t;
-  }
-  return best;
-}
-var ART_CHEST = norm([
-  "   .-~~~~~~~~~~~~-.",
-  "  /________________\\",
-  "  |                |",
-  "  |======[__]======|",
-  "  |       ||       |",
-  "  '----------------'"
-]);
-var ART_MERCHANT = norm([
-  "  ._._._._._._._._._._.",
-  " /_/_/_/_/_/_/_/_/_/_/_\\",
-  " |                     |",
-  " |  [$]   .---.   [?]  |",
-  " |        |o o|        |",
-  " |  ___ __|\\_/|__ ___  |",
-  " |_/___X_________X___\\_|"
-]);
-var ART_SPIRE = norm([
-  "         /\\",
-  "        /  \\",
-  "       /|/\\|\\",
-  "      / |  | \\",
-  "     /__|__|__\\",
-  "    /|   ||   |\\",
-  "   /_|___||___|_\\"
-]);
-var HERO_PORTRAITS = Object.fromEntries(Object.entries(HERO_PORTRAIT_ROWS).map(([id, tiers]) => [id, tiers.map(norm)]));
-function pickPortrait(id, maxW, maxH) {
-  return pickTier(HERO_PORTRAITS[id], maxW, maxH);
-}
-function pickTier(tiers, maxW, maxH) {
-  if (!tiers)
-    return null;
-  let best = null;
-  for (const t of tiers) {
-    if (t.w <= maxW && t.h <= maxH)
-      best = t;
-  }
-  return best;
-}
-var MONSTER_PORTRAITS = Object.fromEntries(Object.entries(MONSTER_PORTRAIT_ROWS).map(([id, tiers]) => [id, tiers.map(norm)]));
-var MONSTER_TIERS = 5;
-function monsterTint(id) {
-  return MONSTER_TINTS[id] ?? "#c9d0e0";
-}
-function monsterPortrait(id, tier) {
-  const tiers = MONSTER_PORTRAITS[id];
-  if (!tiers)
-    return null;
-  return tiers[Math.max(0, Math.min(tiers.length - 1, tier))] ?? null;
-}
-function sharedMonsterTier(ids, maxW, maxH) {
-  let best = -1;
-  for (let t = 0;t < MONSTER_TIERS; t++) {
-    const arts = ids.map((id) => monsterPortrait(id, t));
-    if (arts.some((a) => a === null))
-      return best;
-    if (arts.every((a) => a.w <= maxW && a.h <= maxH))
-      best = t;
-  }
-  return best;
-}
-// package.json
-var package_default = {
-  name: "slay-the-cli-zh",
-  version: "0.12.5",
-  private: true,
-  type: "module",
-  scripts: {
-    start: "tsx src/cli/main.ts",
-    dev: "tsx watch src/cli/main.ts",
-    "start:bun": "bun src/cli/main.ts",
-    "dev:bun": "bun --watch src/cli/main.ts",
-    build: "bun tools/build.ts",
-    test: "bun test",
-    audit: "bun tools/corpus/check-all.ts",
-    fuzz: "bun tools/fuzz.ts --seeds 500",
-    fixtures: "bun tests/cli/gen-fixtures.ts",
-    shots: "bun tools/gen-readme-shots.ts",
-    web: "bun tools/build-web.ts",
-    "web:serve": "bun tools/serve-web.ts"
-  },
-  devDependencies: {
-    "@types/bun": "latest",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0",
-    tsx: "^4.20.6"
-  }
-};
-
-// src/cli/version.ts
-var VERSION = package_default.version;
-var VERSION_LABEL = `v${VERSION}`;
-
-// src/cli/render/menu.ts
-var TITLE = "SLAY THE CLI";
-var EDITION_VERSION = `中文版 ${VERSION_LABEL}`;
-function accentOf(id) {
-  return CHARACTER_COLORS[id] ?? "#54689a";
-}
-function heroCard(ch, w, h, focused, theme) {
-  const iw = w - 4;
-  const edge = ch.selected ? "=" : "-";
-  const keySeg = `[${ch.key}]`;
-  const top = `+${edge}${keySeg}${edge.repeat(Math.max(0, w - 3 - keySeg.length))}+`;
-  const bottom = `+${edge.repeat(w - 2)}+`;
-  const accent = accentOf(ch.id);
-  const line = (s) => `| ${padClip(s, iw)} |`;
-  const relicLines = wrapPlain(ch.relic, iw).slice(0, 2);
-  const rows = [];
-  if (ch.selected) {
-    rows.push(theme.bold(theme.fg(accent, top)));
-    rows.push(theme.bold(theme.fg(accent, line(`${focused ? "> " : ""}${ch.name}`))));
-    rows.push(theme.fg(accent, line(`${ch.maxHp} 生命`)));
-    for (let i = 0;i < h - 4; i++)
-      rows.push(theme.dim(line(relicLines[i] ?? "")));
-    rows.push(theme.bold(theme.fg(accent, bottom)));
-    return rows;
-  }
-  rows.push(theme.fg(accent, top));
-  rows.push(theme.fg(accent, line(ch.name)));
-  rows.push(theme.dim(line(`${ch.maxHp} 生命`)));
-  for (let i = 0;i < h - 4; i++)
-    rows.push(theme.dim(line(relicLines[i] ?? "")));
-  rows.push(theme.fg(accent, bottom));
-  return rows;
-}
-function nameRule(name, accent, width, theme) {
-  const label = ` ${name} `;
-  const dashes = Math.max(0, width - visibleWidth(label));
-  const left = Math.floor(dashes / 2);
-  return `${theme.dim("-".repeat(left))}${theme.bold(theme.fg(accent, label))}${theme.dim("-".repeat(dashes - left))}`;
-}
-function renderMenu(screen, width, height, theme) {
-  const letters = bigWord(TITLE);
-  const boxW = clamp(Math.floor((width - 2) / 4), 19, 26);
-  const boxRowW = rowWidth(4, boxW, 1);
-  const relicRows = Math.max(1, ...screen.characters.map((ch) => Math.min(2, wrapPlain(ch.relic, boxW - 4).length)));
-  const cardH = 4 + relicRows;
-  const selected = screen.characters.find((ch) => ch.selected) ?? screen.characters[0];
-  const accent = selected !== undefined ? accentOf(selected.id) : C.text;
-  const block = [];
-  const cards = screen.characters.map((ch, i) => heroCard(ch, boxW, cardH, screen.focusIdx === i, theme));
-  block.push(...joinBlocks(cards, cards.map(() => boxW), 1, 0));
-  block.push("");
-  const contTxt = screen.continueDesc !== null ? `[c] 继续 - ${screen.continueDesc}` : null;
-  const ctrlW = clamp(Math.max(46, visibleWidth(contTxt ?? "") + 22), 40, Math.min(boxRowW, 72));
-  const ctrlPad = " ".repeat(Math.max(0, Math.floor((boxRowW - ctrlW) / 2)));
-  const ctrlRow = (left, hint) => {
-    const gap = Math.max(2, ctrlW - visibleWidth(left) - visibleWidth(hint));
-    return `${ctrlPad}${left}${" ".repeat(gap)}${theme.dim(hint)}`;
-  };
-  const ascTag = `进阶 ${screen.ascension}`;
-  block.push(ctrlRow(`${screen.ascension > 0 ? theme.bold(theme.fg(C.gold, ascTag)) : ascTag} ${theme.dim(`- ${screen.ascensionLabel}`)}`, "[a] 上调 / [A] 下调"));
-  block.push(screen.seedEdit !== null ? `${ctrlPad}${theme.dim("种子:")} ${theme.bold(theme.fg(C.bright, `${screen.seedEdit}_`))}   ${theme.dim("输入中... [Enter] 确认  [Esc] 取消")}` : ctrlRow(`${theme.dim("种子:")} ${theme.bold(theme.fg(C.bright, screen.seed))}`, "[s] 编辑"));
-  block.push("");
-  const newRunTxt = `[n] 开始攀登`;
-  const styleAction = (txt, focusedIdx, color) => {
-    const cursor = screen.focusIdx === focusedIdx ? "> " : "  ";
-    return screen.focusIdx === focusedIdx ? theme.bold(theme.fg(accent, `${cursor}${txt}`)) : `${cursor}${theme.bold(theme.fg(color, txt))}`;
-  };
-  const newRunStyled = styleAction(newRunTxt, 4, C.good);
-  if (contTxt !== null) {
-    const contStyled = styleAction(contTxt, 5, C.text);
-    const oneRow = 2 + visibleWidth(newRunTxt) + 3 + 2 + visibleWidth(contTxt);
-    if (oneRow <= ctrlW) {
-      block.push(`${ctrlPad}${newRunStyled}${" ".repeat(3)}${contStyled}`);
-    } else {
-      block.push(`${ctrlPad}${newRunStyled}`);
-      block.push(`${ctrlPad}${contStyled}`);
-    }
-  } else {
-    block.push(`${ctrlPad}${newRunStyled}`);
-  }
-  const compStyled = styleAction("[t] 图鉴", screen.compendiumIdx, C.dim);
-  const setStyled = styleAction("[S] 设置", screen.settingsIdx, C.dim);
-  block.push(`${ctrlPad}${compStyled}    ${setStyled}`);
-  if (screen.updateNotice !== null) {
-    block.push("");
-    block.push(`${ctrlPad}${theme.fg(C.current, screen.updateNotice)}`);
-  }
-  const head = [];
-  const useBig = letters !== null && bigWordWidth(TITLE) <= width - 4;
-  if (useBig) {
-    for (const r of letters)
-      head.push(center(theme.bold(theme.fg(C.bright, r)), width));
-  } else {
-    head.push(center(theme.bold(theme.fg(C.bright, TITLE)), width));
-  }
-  head.push(center(theme.dim(EDITION_VERSION), width));
-  head.push("");
-  if (boxRowW > width || head.length + block.length > height) {
-    return renderMenuFallback(screen, width, height, theme);
-  }
-  const leftPad = Math.max(0, Math.floor((width - boxRowW) / 2));
-  const out = [];
-  let spare = height - head.length - block.length;
-  const portrait = selected !== undefined && spare >= 4 ? pickPortrait(selected.id, width - 4, spare - 2) : null;
-  if (portrait === null && spare >= ART_SPIRE.h + 2) {
-    for (const r of ART_SPIRE.rows)
-      out.push(center(theme.dim(r), width));
-    out.push("");
-    spare -= ART_SPIRE.h + 1;
-  }
-  out.push(...head);
-  for (const line of block)
-    out.push(" ".repeat(leftPad) + line);
-  if (portrait !== null && selected !== undefined) {
-    const gap = Math.max(0, Math.min(1, spare - portrait.h - 1));
-    for (let i = 0;i < gap; i++)
-      out.push("");
-    out.push(center(nameRule(selected.name, accent, Math.min(width - 4, Math.max(portrait.w + 8, 28)), theme), width));
-    for (const r of portrait.rows)
-      out.push(center(theme.fg(accent, r), width));
-  }
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function renderMenuFallback(screen, width, height, theme) {
-  const out = [];
-  out.push("");
-  out.push(center(theme.bold(theme.fg(C.bright, TITLE)), width));
-  out.push(center(theme.dim(EDITION_VERSION), width));
-  out.push("");
-  screen.characters.forEach((ch, i) => {
-    const accent = accentOf(ch.id);
-    const cursor = screen.focusIdx === i ? ">" : " ";
-    const mark = ch.selected ? "*" : " ";
-    const padTo = (s, n) => s + " ".repeat(Math.max(0, n - visibleWidth(s)));
-    const line = `${cursor} ${mark} [${ch.key}] ${padTo(ch.name, 10)} ${String(ch.maxHp).padStart(3)} 生命   ${ch.relic}`;
-    out.push(ch.selected ? theme.bold(theme.fg(accent, line)) : theme.fg(accent, line));
-  });
-  out.push("");
-  const ascTag = `进阶 ${screen.ascension}`;
-  out.push(`   ${screen.ascension > 0 ? theme.fg(C.gold, ascTag) : ascTag} - ${theme.dim(screen.ascensionLabel)}   ${theme.dim("[a] 上调 / [A] 下调")}`);
-  if (screen.seedEdit !== null) {
-    out.push(`   种子: ${theme.bold(`${screen.seedEdit}_`)}   ${theme.dim("输入中... [Enter] 确认  [Esc] 取消")}`);
-  } else {
-    out.push(`   种子: ${theme.bold(screen.seed)}   ${theme.dim("[s] 编辑")}`);
-  }
-  out.push("");
-  const selectedFb = screen.characters.find((ch) => ch.selected) ?? screen.characters[0];
-  const accentFb = selectedFb !== undefined ? accentOf(selectedFb.id) : C.good;
-  const newRun = `${screen.focusIdx === 4 ? ">" : " "} [n] 开始攀登`;
-  out.push(screen.focusIdx === 4 ? ` ${theme.bold(theme.fg(accentFb, newRun))}` : `  ${theme.bold(theme.fg(C.good, newRun.slice(2)))}`);
-  if (screen.continueDesc !== null) {
-    const cont = `${screen.focusIdx === 5 ? ">" : " "} [c] 继续 - ${screen.continueDesc}`;
-    out.push(screen.focusIdx === 5 ? ` ${theme.bold(theme.fg(accentFb, cont))}` : `  ${theme.fg(C.text, cont.slice(2))}`);
-  }
-  const compendium = `${screen.focusIdx === screen.compendiumIdx ? ">" : " "} [t] 图鉴`;
-  const settings = `${screen.focusIdx === screen.settingsIdx ? ">" : " "} [S] 设置`;
-  const compStyled = screen.focusIdx === screen.compendiumIdx ? ` ${theme.bold(theme.fg(accentFb, compendium))}` : `  ${theme.fg(C.dim, compendium.slice(2))}`;
-  const setStyled = screen.focusIdx === screen.settingsIdx ? ` ${theme.bold(theme.fg(accentFb, settings))}` : `  ${theme.fg(C.dim, settings.slice(2))}`;
-  out.push(`${compStyled}    ${setStyled}`);
-  if (screen.updateNotice !== null) {
-    out.push(`  ${theme.fg(C.current, screen.updateNotice)}`);
-  }
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/map.ts
-var NODE_COL = (x) => 5 + 6 * x;
-var BOSS_COL = NODE_COL(3);
-var MAP_AREA_W = 48;
-
-class CharRow {
-  cells;
-  styles;
-  constructor(width) {
-    this.cells = new Array(width).fill(" ");
-    this.styles = new Array(width).fill(null);
-  }
-  put(col, text, style = null) {
-    for (let i = 0;i < text.length; i++) {
-      const c = col + i;
-      if (c < 0 || c >= this.cells.length)
-        continue;
-      this.cells[c] = text[i];
-      this.styles[c] = style;
-    }
-  }
-  putEdge(col, ch) {
-    if (col < 0 || col >= this.cells.length)
-      return;
-    const cur = this.cells[col];
-    if (cur === " " || cur === ch) {
-      this.cells[col] = ch;
-    } else {
-      this.cells[col] = "X";
-    }
-    this.styles[col] = dimStyle;
-  }
-  render(theme) {
-    let out = "";
-    let i = 0;
-    while (i < this.cells.length) {
-      const st = this.styles[i];
-      let j = i;
-      let run = "";
-      while (j < this.cells.length && this.styles[j] === st) {
-        run += this.cells[j];
-        j++;
-      }
-      out += st ? st(run, theme) : run;
-      i = j;
-    }
-    return out.replace(/\s+$/, "");
-  }
-}
-var dimStyle = (s, t) => t.dim(s);
-var currentStyleFor = (accent) => (s, t) => t.bold(t.fg(accent, s));
-var burningStyle = (s, t) => t.fg(C.burning, s);
-var kindStyle = (glyph, reachable) => {
-  const hex = MAP_NODE_ACCENTS[glyph] ?? C.text;
-  return (s, t) => reachable ? t.bold(t.fg(hex, s)) : t.dim(t.fg(hex, s));
-};
-function buildMapLines(screen, theme, accent = C.current) {
-  const currentStyle = currentStyleFor(accent);
-  const focus = screen.focusPick !== null ? screen.picks[screen.focusPick] ?? null : null;
-  const rows = screen.nodeRows;
-  const maxY = screen.maxY;
-  const out = [];
-  if (screen.hasBossDoor) {
-    const bossRow = new CharRow(MAP_AREA_W);
-    const bossFocused = focus !== null && focus.y > maxY;
-    const label = `${screen.bossPickKey !== null ? `${screen.bossPickKey}${bossFocused ? ">" : ":"}` : ""}B ${screen.bossName}`;
-    bossRow.put(screen.bossPickKey !== null ? BOSS_COL - 2 : BOSS_COL, label, bossFocused && screen.bossPickKey !== null ? currentStyle : kindStyle("B", screen.bossPickKey !== null));
-    out.push(bossRow);
-    const edge = new CharRow(MAP_AREA_W);
-    for (const node of rows[maxY] ?? []) {
-      if (!node)
-        continue;
-      const from = NODE_COL(node.x);
-      if (from === BOSS_COL)
-        edge.putEdge(from, "|");
-      else
-        edge.putEdge(Math.round((from + BOSS_COL) / 2), BOSS_COL > from ? "/" : "\\");
-    }
-    out.push(edge);
-  }
-  for (let y = maxY;y >= 0; y--) {
-    const nodeRow = new CharRow(MAP_AREA_W);
-    for (const node of rows[y] ?? []) {
-      if (!node)
-        continue;
-      const col = NODE_COL(node.x);
-      const glyph = node.current ? "@" : node.glyph + (node.burning ? "*" : "");
-      const focused = focus !== null && focus.x === node.x && focus.y === y;
-      const reachable = node.pickKey !== null;
-      const style = focused || node.current ? currentStyle : node.burning ? burningStyle : kindStyle(node.glyph, reachable);
-      if (reachable) {
-        nodeRow.put(col - 2, `${node.pickKey}${focused ? ">" : ":"}`, focused ? currentStyle : kindStyle(node.glyph, true));
-      }
-      nodeRow.put(col, glyph, style);
-    }
-    out.push(nodeRow);
-    if (y > 0) {
-      const edge = new CharRow(MAP_AREA_W);
-      for (const node of rows[y - 1] ?? []) {
-        if (!node)
-          continue;
-        const from = NODE_COL(node.x);
-        for (const ex of node.edges) {
-          const to = NODE_COL(ex);
-          if (to === from)
-            edge.putEdge(from, "|");
-          else
-            edge.putEdge(Math.round((from + to) / 2), to > from ? "/" : "\\");
-        }
-      }
-      out.push(edge);
-    }
-  }
-  const bossLines = screen.hasBossDoor ? 2 : 0;
-  return {
-    lines: out.map((r) => r.render(theme)),
-    nodeRowLine: (y) => bossLines + (maxY - y) * 2
-  };
-}
-function actProgress(screen) {
-  const of = screen.maxY + 2;
-  const at = screen.position !== null ? screen.position[1] + 1 : 0;
-  return { at: Math.min(at, of), of };
-}
-function legendPanel(screen, theme, accent) {
-  const { at, of } = actProgress(screen);
-  const g = (glyph, label) => `${theme.fg(MAP_NODE_ACCENTS[glyph] ?? C.text, glyph)} ${theme.dim(label)}`;
-  return [
-    theme.bold("图例"),
-    `${g("M", "敌人")}      ${g("E", "精英")}`,
-    `${g("$", "商人")}      ${g("R", "休整")}`,
-    `${g("T", "宝箱")}      ${g("?", "未知")}`,
-    `${theme.fg(C.burning, "E*")} ${theme.dim("燃烧精英（带钥匙）")}`,
-    `${theme.fg(accent, "@")} ${theme.dim("你")}        ${g("B", "首领")}`,
-    "",
-    `首领  ${theme.fg(C.bad, screen.bossName)}`,
-    `楼层 ${screen.floor}  ${theme.fg(accent, bar(at, of, 8))} ${theme.dim(`${at}/${of}`)}`,
-    `钥匙  ${screen.keysOwned}`,
-    `牌组  ${screen.deckCount}   遗物 ${screen.relicCount}`,
-    theme.dim(`种子 ${screen.seed}`)
-  ];
-}
-function bossBanner(screen, theme) {
-  const label = `[ 首领: ${screen.bossName} ]`;
-  const total = Math.max(0, MAP_AREA_W - visibleWidth(label));
-  const left = Math.floor(total / 2);
-  return `${"=".repeat(left)}${theme.bold(theme.fg(C.bad, label))}${"=".repeat(total - left)}`;
-}
-function renderMap(screen, width, height, theme, accent = C.current) {
-  const { lines: full, nodeRowLine } = buildMapLines(screen, theme, accent);
-  const mapH = Math.max(1, height - 2);
-  const anchorPick = screen.picks[0];
-  const anchorY = anchorPick !== undefined ? Math.min(anchorPick.y, screen.maxY) : screen.position?.[1] ?? 0;
-  const anchorLine = anchorPick !== undefined && anchorPick.y > screen.maxY ? 0 : nodeRowLine(anchorY);
-  let start = anchorLine - Math.floor(mapH / 2) + screen.scroll * 2;
-  start = Math.max(0, Math.min(start, full.length - mapH));
-  const windowLines = full.length <= mapH ? full : full.slice(start, start + mapH);
-  const clipped = full.length > mapH;
-  const thumbH = clipped ? Math.max(1, Math.round(mapH * mapH / full.length)) : 0;
-  const thumbTop = clipped ? Math.round(start / (full.length - mapH) * (mapH - thumbH)) : 0;
-  const scrollCell = (i) => !clipped ? "" : theme.dim(i >= thumbTop && i < thumbTop + thumbH ? "#" : ":");
-  const panel = width >= 96 ? legendPanel(screen, theme, accent) : [];
-  const panelW = panel.reduce((m, l) => Math.max(m, visibleWidth(l)), 0);
-  const blockW = MAP_AREA_W + (panelW > 0 ? 2 + panelW : 0);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - blockW) / 2)));
-  const out = [pad + bossBanner(screen, theme)];
-  for (let i = 0;i < Math.min(mapH, Math.max(windowLines.length, panel.length)); i++) {
-    const mapCol = padClip(windowLines[i] ?? "", MAP_AREA_W - 1) + scrollCell(i);
-    out.push(pad + (panel.length > 0 ? `${padClip(mapCol, MAP_AREA_W)}  ${panel[i] ?? ""}` : mapCol));
-  }
-  while (out.length < mapH + 1)
-    out.push("");
-  const nextParts = screen.picks.map((p, k) => {
-    const cursor = screen.focusPick === k ? ">" : "";
-    const label = p.y > screen.maxY ? `${cursor}${p.key}:首领` : `${cursor}${p.key}:${p.glyph}${p.burning ? "*" : ""}`;
-    if (screen.focusPick === k)
-      return theme.bold(theme.fg(accent, label));
-    return theme.bold(theme.fg(MAP_NODE_ACCENTS[p.y > screen.maxY ? "B" : p.glyph] ?? C.pick, label));
-  });
-  const scrollNote = clipped ? theme.dim("   [上/下] 滚动") : "";
-  out.push(`${pad}可选: ${nextParts.join("  ")}${scrollNote}`);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/cardbox.ts
-function cardBoxWidth(cols, n) {
-  return clamp(Math.floor((cols - 2) / Math.max(1, n)), 12, 22);
-}
-function cardBoxHeight(bodyH) {
-  return bodyH >= 30 ? 7 : bodyH >= 24 ? 6 : 5;
-}
-function topBorder(cost, w, theme, dim) {
-  if (cost === null)
-    return `+${"-".repeat(w - 2)}+`;
-  const seg = `(${cost})`;
-  const rest = Math.max(0, w - 2 - seg.length);
-  if (dim)
-    return `+${seg}${"-".repeat(rest)}+`;
-  return `+${theme.fg(C.energy, seg)}${"-".repeat(rest)}+`;
-}
-function bottomBorder(key, w, theme, dim) {
-  if (key === null)
-    return `+${"-".repeat(w - 2)}+`;
-  const seg = `[${key}]`;
-  const inner = w - 2;
-  const left = Math.max(0, Math.floor((inner - seg.length) / 2));
-  const right = Math.max(0, inner - seg.length - left);
-  const mid = dim ? seg : theme.bold(seg);
-  return `+${"-".repeat(left)}${mid}${"-".repeat(right)}+`;
-}
-function inner(content, w) {
-  return `| ${padClip(content, w - 4)} |`;
-}
-function previewRow(preview, iw, theme, dim) {
-  const textW = visibleWidth(preview.text);
-  const text = textW >= iw ? clipWidth(preview.text, iw) : " ".repeat(iw - textW) + preview.text;
-  if (dim)
-    return text;
-  if (preview.tone === "up")
-    return theme.bold(theme.fg(C.good, text));
-  if (preview.tone === "down")
-    return theme.bold(theme.fg(C.bad, text));
-  return theme.dim(text);
-}
-function cardBox(card2, w, h, theme) {
-  const iw = w - 4;
-  const hasTypeRow = h >= 6 && card2.type.length > 0;
-  const previewFits = h >= (hasTypeRow ? 5 : 4);
-  const note = (previewFits ? card2.note ?? null : null) ?? null;
-  const preview = (previewFits && note === null ? card2.preview : null) ?? null;
-  const lastRow = note !== null || preview !== null;
-  const rulesRows = Math.max(0, h - (hasTypeRow ? 4 : 3) - (lastRow ? 1 : 0));
-  const mark = card2.targeted ? ">" : "";
-  let nameRow;
-  const rawName = padClip(card2.name, hasTypeRow || mark.length === 0 ? iw : iw - 2);
-  if (card2.dim) {
-    nameRow = inner(hasTypeRow || mark.length === 0 ? rawName : `${rawName} ${mark}`, w);
-  } else {
-    const styled = theme.bold(card2.color !== null ? theme.fg(card2.color, rawName) : rawName);
-    nameRow = inner(hasTypeRow || mark.length === 0 ? styled : `${styled} ${mark}`, w);
-  }
-  let typeRow = null;
-  if (hasTypeRow) {
-    const t = padClip(card2.type, iw - (mark.length > 0 ? 2 : 0));
-    const content = mark.length > 0 ? `${t} ${mark}` : t;
-    typeRow = inner(card2.dim ? content : theme.dim(content), w);
-  }
-  const wrapped = [];
-  for (const line of card2.rules) {
-    if (line.length === 0) {
-      if (wrapped.length > 0)
-        wrapped.push("");
-      continue;
-    }
-    wrapped.push(...wrapPlain(line, iw));
-  }
-  const shown = wrapped.slice(0, rulesRows);
-  if (wrapped.length > rulesRows && shown.length > 0) {
-    const last = shown[shown.length - 1];
-    if (last.length === 0) {
-      shown[shown.length - 1] = "...";
-    } else if (/[.!?。！？]$/.test(last)) {
-      shown[shown.length - 1] = strWidth(last) + 2 <= iw ? `${last} +` : `${clipWidth(last, iw - 2)} +`;
-    } else if (strWidth(last) + 3 <= iw) {
-      shown[shown.length - 1] = `${last}...`;
-    } else {
-      const cut = clipWidth(last, Math.max(0, iw - 3));
-      const space = cut.lastIndexOf(" ");
-      shown[shown.length - 1] = `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}...`;
-    }
-  }
-  while (shown.length < rulesRows)
-    shown.push("");
-  const rows = [];
-  rows.push(topBorder(card2.cost, w, theme, card2.dim));
-  rows.push(nameRow);
-  if (typeRow !== null)
-    rows.push(typeRow);
-  for (const r of shown)
-    rows.push(inner(card2.dim ? r : theme.dim(r), w));
-  if (note !== null)
-    rows.push(inner(card2.dim ? `(${note})` : theme.dim(`(${note})`), w));
-  else if (preview !== null)
-    rows.push(inner(previewRow(preview, iw, theme, card2.dim), w));
-  rows.push(bottomBorder(card2.key, w, theme, card2.dim));
-  const out = rows.slice(0, h).map((r) => padClip(r, w));
-  if (card2.dim)
-    return out.map((r) => theme.dim(r));
-  return out;
-}
-function buttonBoxWidth(cols, k) {
-  return clamp(Math.floor((cols - 2) / Math.max(1, k)), 18, 30);
-}
-function buttonBoxHeight(buttons) {
-  const subs = buttons.reduce((m, b) => Math.max(m, b.subs.length + (b.enabled || b.note === null ? 0 : 1)), 0);
-  return 3 + subs;
-}
-function buttonBox(b, w, h, theme) {
-  const iw = w - 4;
-  const keySeg = b.key !== null ? `[${b.key}]` : "";
-  const top = keySeg.length > 0 ? `+-${b.enabled ? theme.bold(keySeg) : keySeg}${"-".repeat(Math.max(0, w - 3 - keySeg.length))}+` : `+${"-".repeat(w - 2)}+`;
-  const bottom = `+${"-".repeat(w - 2)}+`;
-  const line = (s) => `| ${padClip(s, iw)} |`;
-  const subs = [...b.subs];
-  if (!b.enabled && b.note !== null)
-    subs.push(`(${b.note})`);
-  const rows = [top, line(b.enabled ? theme.bold(padClip(b.label, iw)) : b.label)];
-  for (let i = 0;i < h - 3; i++) {
-    const s = subs[i] ?? "";
-    rows.push(line(b.enabled ? theme.dim(s) : s));
-  }
-  rows.push(bottom);
-  const out = rows.slice(0, h).map((r) => padClip(r, w));
-  return b.enabled ? out : out.map((r) => theme.dim(r));
-}
-function itemButton(item, iw) {
-  const dash = item.label.indexOf(" - ");
-  let title = dash > 0 ? item.label.slice(0, dash) : item.label;
-  const rest = (dash > 0 ? item.label.slice(dash + 3) : "").replace(/\s+/g, " ");
-  const subs = [];
-  const titleWrap = wrapPlain(title, iw);
-  if (titleWrap.length > 1) {
-    title = titleWrap[0];
-    subs.push(...titleWrap.slice(1, 3));
-  } else if (title.length <= 12) {
-    title = title.toUpperCase();
-  }
-  if (rest.length > 0)
-    subs.push(...wrapPlain(rest, iw).slice(0, 2));
-  if (item.sub !== null)
-    subs.push(...wrapPlain(item.sub, iw).slice(0, 2));
-  return { key: item.key, label: title, subs, enabled: item.enabled, note: item.note };
-}
-function tintFocus(rows, theme, accent = C.current) {
-  return rows.map((r, i) => i === 0 || i === rows.length - 1 ? theme.bold(theme.fg(accent, r.replace(/\x1b\[[0-9;]*m/g, ""))) : r);
-}
-
-// src/cli/render/panels.ts
-var ENEMY_PANEL_H = 6;
-function enemyPanelWidth(cols, m, withArt = false) {
-  return clamp(Math.floor((cols - 2) / Math.max(1, m)) - 1, 18, withArt ? 46 : 30);
-}
-function enemyPanelHeight(artH) {
-  return ENEMY_PANEL_H + artH;
-}
-var INTENT_COLORS = {
-  attack: C.intent,
-  block: C.block,
-  buff: C.good,
-  debuff: C.bad,
-  other: C.gold
-};
-function chipText(p) {
-  return `${p.kind === "buff" ? "^" : "v"} ${p.name} ${p.amount}`;
-}
-function powersRow(powers, iw, theme, maxChips = 2) {
-  if (powers.length === 0)
-    return "";
-  const parts = [];
-  let used = 0;
-  let shown = 0;
-  for (const p of powers) {
-    if (shown >= maxChips)
-      break;
-    const txt = chipText(p);
-    const need = (shown > 0 ? 2 : 0) + txt.length;
-    const overflowNeed = powers.length > shown + 1 ? 4 : 0;
-    if (used + need + overflowNeed > iw)
-      break;
-    parts.push(theme.fg(p.kind === "buff" ? C.good : C.bad, txt));
-    used += need;
-    shown += 1;
-  }
-  const rest = powers.length - shown;
-  if (rest > 0)
-    parts.push(theme.dim(`+${rest}`));
-  return parts.join("  ");
-}
-function hpRow(hp, maxHp, block, iw, prefix, theme, wantInner) {
-  const txt = `${prefix}${hp}/${maxHp}`;
-  const blk = block > 0 ? ` B${block}` : "";
-  const barInner = clamp(Math.min(wantInner, iw - strWidth(txt) - 3 - strWidth(blk)), 4, 24);
-  return `${txt} ${theme.fg(C.hp, bar(hp, maxHp, barInner))}${block > 0 ? theme.fg(C.block, blk) : ""}`;
-}
-function enemyPanel(e, w, theme) {
-  const iw = w - 4;
-  const border = `+${"-".repeat(w - 2)}+`;
-  const line = (s) => `| ${padClip(s, iw)} |`;
-  const centered = (s) => {
-    const pad = Math.max(0, Math.floor((iw - visibleWidth(s)) / 2));
-    return " ".repeat(pad) + s;
-  };
-  const artRows = e.art.map((r) => line(e.gone !== null ? theme.dim(centered(r)) : theme.fg(e.tint, centered(r))));
-  if (e.gone !== null) {
-    const rows2 = [border, line(""), ...artRows, line(e.name), line(`x ${e.gone} x`), line(""), border];
-    return rows2.map((r) => theme.dim(padClip(r, w)));
-  }
-  const key = e.key !== null ? `[${e.key}]` : "";
-  const glyph = theme.bold(theme.fg(INTENT_COLORS[e.intentKind], e.intentGlyph));
-  const partColor = (kind) => kind === "debuff" || kind === "cards" ? C.bad : kind === "buff" ? C.good : kind === "block" ? C.block : C.gold;
-  let leftLen = strWidth(e.intentGlyph);
-  let extras = "";
-  const room = (n) => leftLen + n + strWidth(key) + 1 <= iw;
-  if (e.intentTotal !== null && room(3 + String(e.intentTotal).length)) {
-    const txt = ` = ${e.intentTotal}`;
-    extras += theme.bold(theme.fg(C.intent, txt));
-    leftLen += txt.length;
-  }
-  for (const p of e.intentParts) {
-    if (!room(2 + strWidth(p.text)))
-      break;
-    extras += `  ${theme.fg(partColor(p.kind), p.text)}`;
-    leftLen += 2 + strWidth(p.text);
-  }
-  if (e.move !== null && room(2 + strWidth(e.move))) {
-    extras += `  ${theme.dim(e.move)}`;
-    leftLen += 2 + strWidth(e.move);
-  }
-  const gap = Math.max(1, iw - leftLen - strWidth(key));
-  const intentRow = `${glyph}${extras}${" ".repeat(gap)}${theme.bold(key)}`;
-  const rows = [
-    border,
-    line(intentRow),
-    ...artRows,
-    line(theme.bold(padClip(e.name, iw))),
-    line(hpRow(e.hp, e.maxHp, e.block, iw, "", theme, clamp(w - 20, 6, 14))),
-    line(powersRow(e.powers, iw, theme)),
-    border
-  ];
-  return rows.map((r) => padClip(r, w));
-}
-function playerPanelWidth(cols) {
-  return clamp(Math.floor(cols * 0.45), 34, 52);
-}
-function artColumn(p) {
-  return p.art.length === 0 ? 0 : p.art.reduce((m, r) => Math.max(m, r.length), 0) + 2;
-}
-function playerPanelHeight(p) {
-  const stats = 4 + (p.orbs !== null || p.mantra !== null ? 1 : 0) + (p.powers.length > 0 ? 1 : 0);
-  return Math.max(stats, p.art.length + 2);
-}
-function playerPanel(p, w, theme) {
-  const aw = artColumn(p);
-  const iw = w - 4 - aw;
-  const orb = `( E ${p.energy}/${p.energyMax} )`;
-  const rest = Math.max(0, w - 4 - orb.length);
-  const top = `+==${theme.bold(theme.fg(C.energy, orb))}${"=".repeat(rest)}+`;
-  const bottom = `+${"=".repeat(w - 2)}+`;
-  const badge = p.stance !== null ? theme.bold(p.stanceColor !== null ? theme.fg(p.stanceColor, `[${p.stance}]`) : `[${p.stance}]`) : "";
-  const badgeLen = p.stance !== null ? p.stance.length + 2 : 0;
-  const nameRow = `${theme.bold(padClip(p.name, iw - badgeLen - (badgeLen > 0 ? 1 : 0)))}${badgeLen > 0 ? " " + badge : ""}`;
-  const stats = [nameRow, hpRow(p.hp, p.maxHp, p.block, iw, "生命 ", theme, clamp(w - 32, 10, 24))];
-  if (p.orbs !== null || p.mantra !== null) {
-    const parts = [];
-    if (p.mantra !== null)
-      parts.push(theme.fg(C.gold, `祷念 ${p.mantra}`));
-    if (p.orbs !== null) {
-      parts.push(p.orbs.map((o) => o.empty ? theme.dim(o.text) : o.color !== null ? theme.fg(o.color, o.text) : o.text).join(""));
-    }
-    stats.push(parts.join("  "));
-  }
-  if (p.powers.length > 0)
-    stats.push(powersRow(p.powers, iw, theme, 3));
-  const contentH = playerPanelHeight(p) - 2;
-  const artTop = contentH - p.art.length;
-  const rows = [top];
-  for (let i = 0;i < contentH; i++) {
-    const art = i >= artTop ? p.art[i - artTop] ?? "" : "";
-    const artCell = aw === 0 ? "" : `${padClip(art === "" ? "" : theme.fg(p.tint, art), aw - 2)}  `;
-    rows.push(`| ${artCell}${padClip(stats[i] ?? "", iw)} |`);
-  }
-  rows.push(bottom);
-  return rows.map((r) => padClip(r, w));
-}
-
-// src/cli/render/combat.ts
-var TYPE_LETTER = {
-  attack: "A",
-  skill: "S",
-  power: "P",
-  status: "T",
-  curse: "C"
-};
-var TYPE_WORD = {
-  attack: "攻击",
-  skill: "技能",
-  power: "能力",
-  status: "状态",
-  curse: "诅咒"
-};
-function enemyData(e, art) {
-  return {
-    key: e.key,
-    name: e.name,
-    hp: e.hp,
-    maxHp: e.maxHp,
-    block: e.block,
-    intentGlyph: e.intent?.glyph ?? "??",
-    intentKind: e.intent?.color ?? "other",
-    intentTotal: e.intent?.total ?? null,
-    intentParts: e.intent?.parts ?? [],
-    move: e.move,
-    powers: e.powers,
-    gone: e.gone,
-    art,
-    tint: monsterTint(e.id)
-  };
-}
-function enemyArt(ids, maxW, maxH) {
-  const tier = maxH <= 0 ? -1 : sharedMonsterTier(ids, maxW, maxH);
-  if (tier < 0)
-    return ids.map(() => []);
-  const arts = ids.map((id) => monsterPortrait(id, tier).rows);
-  const tallest = arts.reduce((m, a) => Math.max(m, a.length), 0);
-  return arts.map((a) => [...Array(tallest - a.length).fill(""), ...a]);
-}
-function playerData(v, art) {
-  return {
-    art,
-    tint: CHARACTER_COLORS[v.you.id] ?? C.text,
-    name: v.you.name,
-    hp: v.you.hp,
-    maxHp: v.you.maxHp,
-    block: v.you.block,
-    energy: v.you.energy,
-    energyMax: v.you.energyMax,
-    stance: v.you.stance,
-    stanceColor: v.you.stanceColor,
-    mantra: v.you.mantra !== null ? `${v.you.mantra}/10` : null,
-    orbs: v.you.orbs !== null ? v.you.orbs.map((o) => ({
-      text: o.empty ? "( - )" : `(${o.letter}:${o.value === null ? "?" : o.value})`,
-      empty: o.empty,
-      color: o.empty ? null : C.gold
-    })) : null,
-    powers: v.you.powers
-  };
-}
-function cardData(h, typeRow) {
-  return {
-    key: h.key,
-    cost: h.cost,
-    name: h.name,
-    color: CARD_TYPE_ACCENTS[h.type] ?? null,
-    type: typeRow ? TYPE_WORD[h.type] ?? "?" : "",
-    targeted: h.targeted,
-    rules: h.rules,
-    preview: h.preview,
-    dim: !h.playable
-  };
-}
-function enemyLine(e, width, theme) {
-  if (e.gone) {
-    return theme.dim(`[x] ${e.name}  (${e.gone})`);
-  }
-  const compact = width < 100;
-  const key = theme.bold(`[${e.key ?? "?"}]`);
-  const name = padClip(e.name, compact ? 14 : 16);
-  const hp = `生命 ${String(e.hp).padStart(3)}/${String(e.maxHp).padEnd(3)}`;
-  const hpBar = theme.fg(C.hp, bar(e.hp, e.maxHp, compact ? 6 : 10));
-  const blk = e.block > 0 ? theme.fg(C.block, `B${e.block}`.padEnd(4)) : "    ";
-  const glyph = e.intent?.glyph ?? "??";
-  const intentColored = theme.fg(INTENT_COLORS[e.intent?.color ?? "other"], glyph);
-  const intentPad = " ".repeat(Math.max(0, (compact ? 10 : 12) - glyph.length));
-  const first = e.intent?.parts[0];
-  const detail = first !== undefined ? theme.fg(first.kind === "buff" ? C.good : first.kind === "other" ? C.gold : C.bad, `${first.text}  `) : "";
-  const move = e.move !== null && !compact && first === undefined ? theme.dim(`~${e.move}  `) : "";
-  const powers = e.powers.length > 0 ? theme.dim(e.powers.map((p) => `${p.kind === "buff" ? "^" : "v"}${p.name} ${p.amount}`).join(", ")) : "";
-  return `${key} ${name} ${hp} ${hpBar}  ${blk} ${intentColored}${intentPad} ${detail}${move}${powers}`;
-}
-function youLines(v, width, theme) {
-  const compact = width < 100;
-  const you = v.you;
-  const name = padClip(you.name, 21);
-  const hp = `生命 ${String(you.hp).padStart(3)}/${String(you.maxHp).padEnd(3)}`;
-  const hpBar = theme.fg(C.hp, bar(you.hp, you.maxHp, compact ? 6 : 10));
-  const blk = you.block > 0 ? theme.fg(C.block, `B${you.block}`.padEnd(4)) : "    ";
-  const en = theme.fg(C.energy, `E ${you.energy}/${you.energyMax}`);
-  const stance = you.stance !== null ? ` ${theme.bold(theme.fg(you.stanceColor ?? C.purple, `[${you.stance}]`))}` : "";
-  const mantra = you.mantra !== null ? ` ${theme.fg(C.gold, `祷念 ${you.mantra}/10`)}` : "";
-  const lines = [`${theme.bold(name)} ${hp} ${hpBar}  ${blk} ${en}${stance}${mantra}`];
-  if (you.orbs !== null) {
-    lines.push(`    充能球 ${you.orbs.map((o) => o.empty ? "( - )" : `(${o.letter}:${o.value === null ? "?" : o.value})`).join(" ")}`);
-  }
-  if (you.powers.length > 0) {
-    lines.push(theme.dim(`    ${you.powers.map((p) => `${p.name} ${p.amount}`).join(", ")}`));
-  }
-  return lines;
-}
-function handLine(h, focused, theme, accent) {
-  const cursor = focused ? ">" : " ";
-  const key = `[${h.key ?? " "}]`;
-  const name = padClip(h.name, 18);
-  const cost = `(${h.cost})`.padEnd(4);
-  const t = `${TYPE_LETTER[h.type] ?? "?"}${h.targeted ? ">" : " "}`;
-  const num = (h.preview?.text ?? "").padEnd(12);
-  const rules = h.rules[0] ?? "";
-  const line = `${cursor}${key} ${name} ${cost}${t} ${num}${rules}`;
-  if (!h.playable)
-    return theme.dim(line);
-  const numShown = h.preview === null ? num : h.preview.tone === "up" ? theme.bold(theme.fg(C.good, num)) : h.preview.tone === "down" ? theme.bold(theme.fg(C.bad, num)) : theme.dim(num);
-  if (focused)
-    return `${theme.bold(theme.fg(accent, `${cursor}${key}`))} ${name} ${theme.fg(C.energy, cost)}${t} ${numShown}${theme.dim(rules)}`;
-  return `${cursor}${theme.bold(theme.fg(C.text, key))} ${name} ${theme.fg(C.energy, cost)}${t} ${numShown}${theme.dim(rules)}`;
-}
-function threatLine(v, width, theme) {
-  const { incoming, block } = v.threat;
-  if (incoming === null) {
-    const hidden = [
-      `${theme.dim("受击")} ${theme.bold(theme.dim("??"))}`,
-      `${theme.dim("格挡")} ${theme.bold(theme.fg(block > 0 ? C.block : C.dim, String(block)))}`
-    ];
-    const plainHidden = `受击 ??    格挡 ${block}`;
-    const padHidden = Math.max(0, Math.floor((width - visibleWidth(plainHidden)) / 2));
-    return padClip(" ".repeat(padHidden) + hidden.join("    "), width);
-  }
-  const net = block - incoming;
-  const parts = [
-    `${theme.dim("受击")} ${theme.bold(theme.fg(incoming > 0 ? C.bad : C.dim, String(incoming)))}`,
-    `${theme.dim("格挡")} ${theme.bold(theme.fg(block > 0 ? C.block : C.dim, String(block)))}`,
-    `${theme.dim("净")} ${theme.bold(theme.fg(net < 0 ? C.bad : C.good, net > 0 ? `+${net}` : String(net)))}`
-  ];
-  const plain = `受击 ${incoming}    格挡 ${block}    净 ${net > 0 ? `+${net}` : net}`;
-  const pad = Math.max(0, Math.floor((width - visibleWidth(plain)) / 2));
-  return padClip(" ".repeat(pad) + parts.join("    "), width);
-}
-function stripLine(v, width, theme) {
-  const parts = [theme.dim("遗物")];
-  let used = 5;
-  const right = "  [l] 日志";
-  const budget = width - 1 - visibleWidth(right) - 12;
-  let shown = 0;
-  for (const r of v.relics) {
-    const tag = r.counter > 0 ? `${r.abbrev}${r.counter}` : r.abbrev;
-    if (used + strWidth(tag) + 1 > budget)
-      break;
-    parts.push(theme.fg(C.gold, tag));
-    used += strWidth(tag) + 1;
-    shown += 1;
-  }
-  if (shown < v.relics.length) {
-    parts.push(theme.dim(`+${v.relics.length - shown}`));
-    used += String(v.relics.length - shown).length + 2;
-  }
-  parts.push(theme.dim(" 药水"));
-  used += 5;
-  for (const p of v.potions) {
-    parts.push(p === null ? theme.dim("[.]") : theme.fg(C.good, `[${p.letter}]`));
-    used += 3;
-  }
-  const line = ` ${parts.join(" ")}`;
-  const pad = Math.max(0, width - visibleWidth(line) - visibleWidth(right));
-  return `${line}${" ".repeat(pad)}${theme.dim(right)}`;
-}
-function bottomBar(v, width, theme) {
-  const left = ` 抽牌堆 ${v.piles.draw}`;
-  const mid = "[e] 结束回合";
-  const right = `弃牌堆 ${v.piles.discard}  消耗堆 ${v.piles.exhaust} `;
-  const midStart = Math.max(visibleWidth(left) + 2, Math.floor((width - visibleWidth(mid)) / 2));
-  const rightStart = Math.max(midStart + visibleWidth(mid) + 2, width - visibleWidth(right));
-  let line = left;
-  line += " ".repeat(Math.max(0, midStart - visibleWidth(left)));
-  line += mid;
-  line += " ".repeat(Math.max(0, rightStart - midStart - visibleWidth(mid)));
-  line += right;
-  return padClip(line, width).replace(left, theme.fg(C.text, left)).replace(mid, theme.bold(mid)).replace(right, theme.dim(right));
-}
-function renderCombat(screen, targeting, width, height, theme, accent = C.current) {
-  const m = screen.enemies.length;
-  const n = screen.hand.length;
-  const targRow = targeting !== null ? 1 : 0;
-  let logL = height >= 32 ? 3 : height >= 27 ? 2 : 0;
-  let panelsOk = m > 0 && Math.floor((width - 2) / m) - 1 >= 18;
-  let playerPanelOk = true;
-  let boxesOk = n > 0 && Math.floor((width - 2) / n) >= 12;
-  let twoRows = false;
-  if (n > 0 && !boxesOk && height >= 30 && Math.floor((width - 2) / Math.ceil(n / 2)) >= 12) {
-    boxesOk = true;
-    twoRows = true;
-  }
-  const cardH = cardBoxHeight(height);
-  let art = screen.enemies.map(() => []);
-  let heroArt = [];
-  const pDataOf = (hero) => playerData(screen, hero);
-  const bareNeed = 1 + 1 + (panelsOk ? ENEMY_PANEL_H : m) + 1 + playerPanelHeight(pDataOf([])) + logL + targRow + 1 + (n === 0 ? 1 : boxesOk ? cardH * (twoRows ? 2 : 1) : n) + 1;
-  if (panelsOk) {
-    const spare = height - bareNeed;
-    const statsH = playerPanelHeight(pDataOf([]));
-    const heroCap = Math.min(10, statsH - 2 + Math.max(0, Math.floor(spare / 3)));
-    const hero = heroCap >= 3 ? pickPortrait(screen.you.id, playerPanelWidth(width) - 26, heroCap) : null;
-    heroArt = hero !== null ? hero.rows : [];
-    const heroCost = Math.max(0, heroArt.length + 2 - statsH);
-    const eW = enemyPanelWidth(width, m, true);
-    art = enemyArt(screen.enemies.map((e) => e.id), eW - 4, Math.min(spare - heroCost, 18));
-  }
-  let pData = pDataOf(heroArt);
-  const artH = () => art[0]?.length ?? 0;
-  const enemyRows = () => panelsOk ? enemyPanelHeight(artH()) : m;
-  const playerRows = () => playerPanelOk ? playerPanelHeight(pData) : youLines(screen, width, theme).length;
-  const cardRows = () => n === 0 ? 1 : boxesOk ? cardH * (twoRows ? 2 : 1) : n;
-  const need = () => 1 + 1 + enemyRows() + 1 + playerRows() + logL + targRow + 1 + cardRows() + 1;
-  if (need() > height && artH() > 0)
-    art = screen.enemies.map(() => []);
-  if (need() > height && heroArt.length > 0) {
-    heroArt = [];
-    pData = pDataOf(heroArt);
-  }
-  if (need() > height && logL > 0)
-    logL = 0;
-  if (need() > height && panelsOk)
-    panelsOk = false;
-  if (need() > height && playerPanelOk)
-    playerPanelOk = false;
-  if (need() > height && boxesOk) {
-    boxesOk = false;
-    twoRows = false;
-  }
-  const gaps = flexFill(height, need(), [3, 1]);
-  const out = [];
-  out.push(stripLine(screen, width, theme));
-  out.push("");
-  if (panelsOk) {
-    const eW = enemyPanelWidth(width, m, artH() > 0);
-    const blocks = screen.enemies.map((e, i) => {
-      const p = enemyPanel(enemyData(e, art[i] ?? []), eW, theme);
-      return screen.focusEnemy === i ? tintFocus(p, theme, accent) : p;
-    });
-    const rowW = rowWidth(m, eW, 1);
-    const leftPad = Math.max(0, width - rowW - 1);
-    out.push(...joinBlocks(blocks, blocks.map(() => eW), 1, leftPad));
-  } else {
-    for (const e of screen.enemies)
-      out.push(enemyLine(e, width, theme));
-  }
-  for (let i = 0;i < gaps[0]; i++)
-    out.push("");
-  out.push(threatLine(screen, width, theme));
-  if (playerPanelOk) {
-    const pW = playerPanelWidth(width);
-    for (const r of playerPanel(pData, pW, theme))
-      out.push(` ${r}`);
-  } else {
-    out.push(...youLines(screen, width, theme));
-  }
-  for (let i = 0;i < gaps[1]; i++)
-    out.push("");
-  if (logL > 0) {
-    const tail = screen.log.slice(-logL);
-    for (let i = 0;i < logL; i++) {
-      const msg = tail[i];
-      out.push(msg !== undefined ? theme.dim(` > ${msg}`) : "");
-    }
-  }
-  if (targeting !== null) {
-    const t = targeting;
-    const cur = (k) => k === t.focusIdx ? ">" : "";
-    const dmg = (d) => d !== null ? ` (${d})` : "";
-    const join = (parts, gap) => parts.join(gap);
-    const forms = [
-      () => `${t.prompt}: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}] ${x.name}${dmg(x.damage)}`), "  ")}`,
-      () => `${t.prompt}: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}] ${x.name}${dmg(x.damage)}`), " ")}`,
-      () => `目标: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}] ${x.name}${dmg(x.damage)}`), " ")}`,
-      () => `目标: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}]${dmg(x.damage)}`), " ")}`,
-      () => `目标: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}]`), "")}`
-    ];
-    const budget = Math.max(0, width - 2);
-    const line = forms.map((f) => f()).find((s) => visibleWidth(s) <= budget) ?? forms[forms.length - 1]();
-    out.push(theme.inverse(padClip(` ${line} `, width)));
-  }
-  out.push(theme.dim(rule(`手牌 ${n}`, width)));
-  if (n === 0) {
-    out.push(theme.dim("    (手中没有牌)"));
-  } else if (boxesOk) {
-    const perRow = twoRows ? Math.ceil(n / 2) : n;
-    const w = cardBoxWidth(width, perRow);
-    const typeRow = cardH >= 6;
-    const renderRow = (cards, baseIdx) => {
-      const blocks = cards.map((h, k) => {
-        const b = cardBox(cardData(h, typeRow), w, cardH, theme);
-        return screen.focusHand === baseIdx + k ? tintFocus(b, theme, accent) : b;
-      });
-      const gap = rowWidth(cards.length, w, 1) <= width ? 1 : 0;
-      const rowW = rowWidth(cards.length, w, gap);
-      const leftPad = Math.max(0, Math.floor((width - rowW) / 2));
-      out.push(...joinBlocks(blocks, blocks.map(() => w), gap, leftPad));
-    };
-    if (twoRows) {
-      renderRow(screen.hand.slice(0, perRow), 0);
-      renderRow(screen.hand.slice(perRow), perRow);
-    } else {
-      renderRow(screen.hand, 0);
-    }
-  } else {
-    screen.hand.forEach((h, i) => out.push(handLine(h, screen.focusHand === i, theme, accent)));
-  }
-  while (out.length < height - 1)
-    out.push("");
-  out[height - 1] = bottomBar(screen, width, theme);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/listScreen.ts
-function renderListScreen(screen, width, height, theme, opts = {}) {
-  const out = [];
-  if (opts.bigTitle !== undefined) {
-    out.push("");
-    out.push(center(theme.bold(opts.bigTitle), width));
-  }
-  if (screen.intro.length > 0) {
-    out.push("");
-    for (const para of screen.intro) {
-      if (para.length === 0) {
-        out.push("");
-        continue;
-      }
-      for (const line of wrapPlain(para, Math.min(width - 4, 76))) {
-        out.push(`  ${line}`);
-      }
-    }
-  }
-  out.push("");
-  const listMax = Math.max(1, height - out.length);
-  out.push(...listLines(screen.list, width, theme, listMax, opts.accent));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/neow.ts
-var NEOW_INK = {
-  "=": "mouth",
-  "*": "glow",
-  "^": "teeth",
-  "@": "eye",
-  o: "eye"
-};
-function inkStyle(ink, run, theme) {
-  switch (ink) {
-    case "mouth":
-      return theme.fg(C.purple, run);
-    case "glow":
-      return theme.fg(C.gold, run);
-    case "teeth":
-      return theme.fg(C.bright, run);
-    case "eye":
-      return theme.dim(run);
-    case "hide":
-      return theme.fg(C.block, run);
-  }
-}
-function tintNeow(row, theme) {
-  const ink = (i2) => NEOW_INK[row[i2]] ?? "hide";
-  let out = "";
-  let i = 0;
-  while (i < row.length) {
-    const k = ink(i);
-    let j = i + 1;
-    while (j < row.length && ink(j) === k)
-      j++;
-    out += inkStyle(k, row.slice(i, j), theme);
-    i = j;
-  }
-  return out;
-}
-function renderNeow(screen, width, height, theme, accent = C.current) {
-  const items = screen.list.items;
-  const k = items.length;
-  if (k === 0)
-    return renderListScreen(screen, width, height, theme, { accent });
-  const sideNeow = width >= 108 ? pickNeow(width - 45, height - 3) : null;
-  const bW = sideNeow ? clamp(width - sideNeow.w - 9, 40, 76) : clamp(width - 8, 40, 76);
-  const buttons = items.map((it) => itemButton(it, bW - 4));
-  const bH = buttonBoxHeight(buttons);
-  const stackH = k * bH;
-  if (stackH + 1 > height)
-    return renderListScreen(screen, width, height, theme, { accent });
-  const stack = [];
-  items.forEach((it, i) => {
-    const box = buttonBox(buttons[i], bW, bH, theme);
-    stack.push(...screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box);
-  });
-  const out = [];
-  if (sideNeow) {
-    const artBlock = [
-      "",
-      ...sideNeow.rows.map((r) => tintNeow(r, theme)),
-      "",
-      center(theme.dim("涅奥"), sideNeow.w)
-    ];
-    out.push(...joinBlocks([artBlock, stack], [sideNeow.w, bW], 3, 2));
-  } else {
-    const art = pickNeow(width, height - stackH - 2);
-    const spare = height - stackH - 1;
-    if (spare >= art.h + 1) {
-      for (const r of art.rows)
-        out.push(center(tintNeow(r, theme), width));
-      out.push("");
-    }
-    const leftPad = Math.max(0, Math.floor((width - bW) / 2));
-    for (const line of stack)
-      out.push(" ".repeat(leftPad) + line);
-  }
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/event.ts
-function renderEvent(screen, width, height, theme, accent = C.current) {
-  const items = screen.list.items;
-  const k = items.length;
-  const panelW = clamp(width - 8, 40, 78);
-  const inner2 = panelW - 4;
-  const story = [];
-  for (const para of screen.intro) {
-    if (para.length === 0)
-      story.push("");
-    else
-      story.push(...wrapPlain(para, inner2));
-  }
-  const panelH = story.length + 2;
-  const buttons = items.map((it) => itemButton(it, panelW - 4));
-  const bH = buttonBoxHeight(buttons);
-  if (k === 0 || panelH + 1 + k * bH > height) {
-    return renderListScreen(screen, width, height, theme, { accent });
-  }
-  const pad = " ".repeat(Math.max(0, Math.floor((width - panelW) / 2)));
-  const out = [];
-  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
-  for (const line of story)
-    out.push(`${pad}| ${padClip(line, inner2)} |`);
-  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
-  out.push("");
-  items.forEach((it, i) => {
-    const box = buttonBox(buttons[i], panelW, bH, theme);
-    for (const r of screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box)
-      out.push(pad + r);
-  });
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/shop.ts
-var QUOTE = '"金币换货，货换金币。"';
-function keyOf(items, i) {
-  return items.find((it) => it.i === i)?.key ?? ".";
-}
-function priceLabel(row, theme) {
-  if (row.sold)
-    return theme.dim("售罄");
-  if (!row.affordable)
-    return theme.dim(`需要 ${row.price} 金`);
-  return theme.fg(C.gold, `${row.price} 金`);
-}
-function priceLen(row) {
-  if (row.sold)
-    return 4;
-  if (!row.affordable)
-    return 8 + String(row.price).length;
-  return 3 + String(row.price).length;
-}
-function shopRowLine(row, screen, width, theme, accent) {
-  const focused = screen.list.focusI === row.i;
-  const cursor = focused ? "> " : "  ";
-  const key = `[${keyOf(screen.list.items, row.i)}]`;
-  const name = padClip(row.name, 20);
-  const tier = padClip(row.tier, 9);
-  const price = (row.affordable ? `${row.price} 金` : `需要 ${row.price} 金`).padStart(10);
-  const plain = `${cursor}${key} ${name} ${tier} ${price}  ${row.text}`;
-  if (row.sold)
-    return theme.dim(`${cursor}${key} ${name} ${tier}       售罄`);
-  if (focused)
-    return theme.bold(theme.fg(accent, padClip(plain, width)));
-  if (!row.affordable)
-    return theme.dim(plain);
-  return `${cursor}${theme.bold(key)} ${name} ${theme.dim(tier)} ${theme.fg(C.gold, price)}  ${theme.dim(row.text)}`;
-}
-function renderShop(screen, width, height, theme, accent = C.current) {
-  const nCards = screen.cards.length;
-  const cardH = cardBoxHeight(height);
-  const boxesOk = nCards > 0 && Math.floor((width - 2) / nCards) >= 12;
-  const removalData = {
-    key: keyOf(screen.list.items, screen.removal.i),
-    label: `移除卡牌  ${screen.removal.price} 金`,
-    subs: ["从你的牌组中移除一张牌"],
-    enabled: !screen.removal.used && screen.removal.affordable,
-    note: screen.removal.used ? "已经用过" : !screen.removal.affordable ? `需要 ${screen.removal.price} 金` : null
-  };
-  const removalH = buttonBoxHeight([removalData]);
-  const rowsNeeded = 1 + cardH + 1 + 1 + screen.relics.length + screen.potions.length + 1 + removalH + 1 + (screen.list.pages > 1 ? 1 : 0);
-  if (!boxesOk || rowsNeeded > height) {
-    return renderListScreen({ title: screen.title, intro: [], list: screen.list }, width, height, theme, { accent });
-  }
-  const out = [];
-  const spare = height - rowsNeeded;
-  if (width >= 108 && spare >= ART_MERCHANT.h) {
-    const text = ["", "", theme.dim(QUOTE)];
-    out.push(...joinBlocks([ART_MERCHANT.rows.map((r) => theme.dim(r)), text], [ART_MERCHANT.w, width - ART_MERCHANT.w - 6], 2, 2));
-  } else if (spare >= 2) {
-    out.push("");
-    out.push(center(theme.dim(QUOTE), width));
-  }
-  out.push(theme.dim(rule("卡牌", width)));
-  const w = clamp(Math.floor((width - 2) / nCards), 12, 22);
-  const gap = rowWidth(nCards, w, 1) <= width ? 1 : 0;
-  const rowW = rowWidth(nCards, w, gap);
-  const leftPad = Math.max(0, Math.floor((width - rowW) / 2));
-  const blocks = screen.cards.map((c) => {
-    const data = {
-      key: keyOf(screen.list.items, c.i),
-      cost: c.cost,
-      name: c.name,
-      color: CARD_TYPE_ACCENTS[c.cardType] ?? null,
-      type: "",
-      targeted: false,
-      rules: c.rules,
-      dim: c.sold || !c.affordable
-    };
-    const box = cardBox(data, w, cardH, theme);
-    return screen.list.focusI === c.i ? tintFocus(box, theme, accent) : box;
-  });
-  out.push(...joinBlocks(blocks, blocks.map(() => w), gap, leftPad));
-  let priceRow = " ".repeat(leftPad);
-  screen.cards.forEach((c, k) => {
-    const len = priceLen(c);
-    const inner2 = Math.max(0, Math.floor((w - len) / 2));
-    priceRow += " ".repeat(inner2) + priceLabel(c, theme) + " ".repeat(Math.max(0, w - inner2 - len));
-    if (k < nCards - 1)
-      priceRow += " ".repeat(gap);
-  });
-  out.push(priceRow);
-  out.push(theme.dim(rule("遗物 / 药水", width)));
-  for (const r of screen.relics)
-    out.push(shopRowLine(r, screen, width, theme, accent));
-  for (const p of screen.potions)
-    out.push(shopRowLine(p, screen, width, theme, accent));
-  out.push(theme.dim(rule("服务", width)));
-  const removalFocused = screen.list.focusI === screen.removal.i;
-  const bw = Math.min(width - 4, 44);
-  const removalBox = buttonBox(removalData, bw, removalH, theme);
-  for (const r of removalFocused ? tintFocus(removalBox, theme, accent) : removalBox)
-    out.push(`  ${r}`);
-  const leaveFocused = screen.list.focusI === screen.leave.i;
-  const leave = `${leaveFocused ? "> " : "  "}[Enter] 离开商店`;
-  out.push(leaveFocused ? theme.bold(theme.fg(accent, leave)) : `  ${theme.bold("[Enter]")} 离开商店`);
-  if (screen.list.pages > 1) {
-    out.push(theme.dim(`  第 ${screen.list.page + 1}/${screen.list.pages} 页 - [n] 下一页 [b] 上一页 - 快捷键作用于本页`));
-  }
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/rest.ts
-function renderRest(screen, width, height, theme, accent = C.current) {
-  const items = screen.list.items;
-  const k = items.length;
-  const bW = buttonBoxWidth(width, k);
-  const sideBySide = k > 0 && rowWidth(k, bW, 1) <= width;
-  const buttons = items.map((it) => itemButton(it, bW - 4));
-  const bH = buttonBoxHeight(buttons);
-  const introRows = screen.intro.length > 0 ? screen.intro.length + 1 : 0;
-  const need = bH + introRows + 1;
-  if (!sideBySide || need > height) {
-    return renderListScreen(screen, width, height, theme, { accent });
-  }
-  const out = [];
-  const spare = height - need;
-  if (spare >= ART_CAMPFIRE.h + 2) {
-    const topPad = Math.min(2, Math.max(0, Math.floor((spare - ART_CAMPFIRE.h - 1) / 3)));
-    for (let i = 0;i < topPad; i++)
-      out.push("");
-    for (const r of ART_CAMPFIRE.rows)
-      out.push(center(theme.fg("#ff8c3a", r), width));
-    out.push("");
-  }
-  for (const para of screen.intro) {
-    out.push(center(theme.dim(para), width));
-  }
-  if (screen.intro.length > 0)
-    out.push("");
-  const blocks = items.map((it, i) => {
-    const box = buttonBox(buttons[i], bW, bH, theme);
-    return screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box;
-  });
-  const leftPad = Math.max(0, Math.floor((width - rowWidth(k, bW, 1)) / 2));
-  out.push(...joinBlocks(blocks, blocks.map(() => bW), 1, leftPad));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/rewards.ts
-function keyOf2(items, i) {
-  return items.find((it) => it.i === i)?.key ?? ".";
-}
-function singleSubs(row, inner2) {
-  if (row.text === null)
-    return [];
-  return wrapPlain(row.text, Math.max(10, inner2 - 6)).slice(0, 2);
-}
-function renderRewards(screen, width, height, theme, accent = C.current) {
-  const panelW = Math.min(width - 4, 72);
-  const inner2 = panelW - 4;
-  const avail = inner2 - 1;
-  const cardH = cardBoxHeight(height);
-  const groupBoxes = (g) => g.items.length > 0 && clamp(Math.floor(avail / g.items.length), 0, 22) >= 12;
-  let bodyRows = 0;
-  for (const row of screen.rows) {
-    if (row.type === "single")
-      bodyRows += 1 + singleSubs(row, inner2).length;
-    else
-      bodyRows += 1 + (groupBoxes(row) ? cardH : row.items.length);
-  }
-  bodyRows += 2;
-  const panelH = bodyRows + 2;
-  if (panelH > height || panelW < 40) {
-    return renderListScreen({ title: screen.title, intro: [], list: screen.list }, width, height, theme, { accent });
-  }
-  const body = [];
-  const focusI = screen.list.focusI;
-  for (const row of screen.rows) {
-    if (row.type === "single") {
-      const focused = focusI === row.i;
-      const cursor = focused ? "> " : "  ";
-      const key = `[${keyOf2(screen.list.items, row.i)}]`;
-      const note = row.note !== null ? `  (${row.note})` : "";
-      const plain = `${cursor}${key} ${row.icon} ${row.label}${note}`;
-      if (!row.enabled)
-        body.push(theme.dim(plain));
-      else if (focused)
-        body.push(theme.bold(theme.fg(accent, plain)));
-      else
-        body.push(`${cursor}${theme.bold(key)} ${theme.fg(C.gold, row.icon)} ${row.label}${theme.dim(note)}`);
-      for (const line of singleSubs(row, inner2))
-        body.push(theme.dim(`      ${line}`));
-    } else {
-      body.push(theme.dim(row.title));
-      if (groupBoxes(row)) {
-        const w = clamp(Math.floor(avail / row.items.length), 12, 22);
-        const gap = rowWidth(row.items.length, w, 1) <= avail ? 1 : 0;
-        const blocks = row.items.map((it) => {
-          const data = {
-            key: keyOf2(screen.list.items, it.i),
-            cost: it.cost.length > 0 ? it.cost : null,
-            name: it.name,
-            color: CARD_TYPE_ACCENTS[it.cardType] ?? null,
-            type: "",
-            targeted: false,
-            rules: it.rules,
-            dim: !it.enabled,
-            note: it.note
-          };
-          const box = cardBox(data, w, cardH, theme);
-          return focusI === it.i ? tintFocus(box, theme, accent) : box;
-        });
-        body.push(...joinBlocks(blocks, blocks.map(() => w), gap, 1));
-      } else {
-        for (const it of row.items) {
-          const focused = focusI === it.i;
-          const cursor = focused ? "> " : "  ";
-          const key = `[${keyOf2(screen.list.items, it.i)}]`;
-          const note = it.note !== null ? `  (${it.note})` : "";
-          const plain = `${cursor}${key} ${it.name}${it.cost.length > 0 ? ` (${it.cost})` : ""}  ${it.rules[0] ?? ""}${note}`;
-          if (!it.enabled)
-            body.push(theme.dim(plain));
-          else if (focused)
-            body.push(theme.bold(theme.fg(accent, padClip(plain, inner2))));
-          else
-            body.push(plain);
-        }
-      }
-    }
-  }
-  body.push("");
-  {
-    const i = screen.continueI;
-    const focused = focusI === i;
-    const cursor = focused ? "> " : "  ";
-    const key = `[${keyOf2(screen.list.items, i)}]`;
-    const label = screen.list.items.find((it) => it.i === i)?.label ?? "继续";
-    const plain = `${cursor}${key} ${label}`;
-    body.push(focused ? theme.bold(theme.fg(accent, plain)) : `${cursor}${theme.bold(key)} ${label}`);
-  }
-  const pad = " ".repeat(Math.max(0, Math.floor((width - panelW) / 2)));
-  const out = [];
-  const top = Math.max(0, Math.min(2, Math.floor((height - panelH) / 3)));
-  for (let i = 0;i < top; i++)
-    out.push("");
-  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
-  for (const line of body)
-    out.push(`${pad}| ${padClip(line, inner2)} |`);
-  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/treasure.ts
-function renderTreasure(screen, width, height, theme, accent = C.current) {
-  const items = screen.list.items;
-  const k = items.length;
-  const bW = clamp(Math.floor((width - 2) / Math.max(1, k)), 18, 40);
-  const sideBySide = k > 0 && rowWidth(k, bW, 2) <= width - 2;
-  const buttons = items.map((it) => itemButton(it, bW - 4));
-  const bH = buttonBoxHeight(buttons);
-  const introRows = screen.intro.length + 1;
-  const need = bH + introRows + 1;
-  if (!sideBySide || need > height) {
-    return renderListScreen(screen, width, height, theme, { accent });
-  }
-  const out = [];
-  const spare = height - need;
-  if (spare >= ART_CHEST.h + 2) {
-    const topPad = Math.min(2, Math.max(0, Math.floor((spare - ART_CHEST.h - 1) / 3)));
-    for (let i = 0;i < topPad; i++)
-      out.push("");
-    for (const r of ART_CHEST.rows)
-      out.push(center(theme.fg(C.gold, r), width));
-    out.push("");
-  }
-  for (const para of screen.intro)
-    out.push(center(theme.dim(para), width));
-  out.push("");
-  const blocks = items.map((it, i) => {
-    const box = buttonBox(buttons[i], bW, bH, theme);
-    return screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box;
-  });
-  const leftPad = Math.max(0, Math.floor((width - rowWidth(k, bW, 2)) / 2));
-  out.push(...joinBlocks(blocks, blocks.map(() => bW), 2, leftPad));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/gameOver.ts
-function renderGameOver(screen, width, height, theme, accent = C.current) {
-  const color = screen.victory ? C.gold : C.bad;
-  const letters = bigWord(screen.title);
-  const useBig = letters !== null && bigWordWidth(screen.title) <= width - 4;
-  const titleRows = useBig ? BIG_ROWS : 1;
-  const statsH = screen.stats.length + 2;
-  const listH = screen.list.items.length;
-  const need = titleRows + 1 + 1 + 1 + statsH + 1 + listH;
-  const padTop = Math.max(0, Math.min(2, Math.floor((height - need) / 3)));
-  const out = [];
-  for (let i = 0;i < padTop; i++)
-    out.push("");
-  if (useBig && height - padTop >= need) {
-    for (const r of letters)
-      out.push(center(theme.bold(theme.fg(color, r)), width));
-  } else {
-    out.push(center(theme.bold(theme.fg(color, `===  ${screen.title}  ===`)), width));
-  }
-  out.push("");
-  out.push(center(theme.dim(screen.subtitle), width));
-  out.push("");
-  const statsW = Math.min(width - 4, Math.max(24, screen.stats.reduce((m, s) => Math.max(m, visibleWidth(s)), 0) + 4));
-  const pad = " ".repeat(Math.max(0, Math.floor((width - statsW) / 2)));
-  out.push(`${pad}+${"-".repeat(statsW - 2)}+`);
-  for (const s of screen.stats)
-    out.push(`${pad}| ${padClip(s, statsW - 4)} |`);
-  out.push(`${pad}+${"-".repeat(statsW - 2)}+`);
-  out.push("");
-  const remaining = Math.max(1, height - out.length);
-  const list = listLines(screen.list, Math.max(20, width - pad.length), theme, remaining, accent);
-  for (const l of list)
-    out.push(pad + l);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/overlays.ts
-function plainListBody(list, theme, maxLines, accent, width) {
-  const out = [];
-  const push = (line, enabled, focused) => {
-    if (!enabled)
-      out.push(theme.dim(line));
-    else
-      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
-  };
-  for (const item of list.items) {
-    const focused = list.focusI !== null && item.i === list.focusI;
-    const cursor = focused ? "> " : "  ";
-    const keyPart = item.key !== null && item.action !== null ? `[${item.key}] ` : item.key !== null ? `    ` : "    ";
-    const notePart = item.note !== null ? `  (${item.note})` : "";
-    const head = `${cursor}${keyPart}${item.label}${notePart}`;
-    if (item.sub === null) {
-      push(head, item.enabled, focused);
-      continue;
-    }
-    const oneLine = `${head}  - ${item.sub}`;
-    if (visibleWidth(oneLine) <= width) {
-      push(oneLine, item.enabled, focused);
-      continue;
-    }
-    push(head, item.enabled, focused);
-    for (const line of wrapPlain(item.sub, Math.max(10, width - 8))) {
-      out.push(theme.dim(`        ${line}`));
-    }
-  }
-  if (list.pages > 1)
-    out.push(theme.dim(`第 ${list.page + 1}/${list.pages} 页 - [n] 下一页 [b] 上一页`));
-  return out.slice(0, maxLines);
-}
-function choiceBody(o, theme, maxLines, accent) {
-  const out = [];
-  out.push(theme.dim(`选择 ${o.constraint}${o.canCancel ? "  (Esc 取消)" : ""}`));
-  out.push("");
-  for (const item of o.list.items) {
-    const focused = o.list.focusI !== null && item.i === o.list.focusI;
-    const cursor = focused ? "> " : "  ";
-    const mark = o.single ? "" : o.selected.includes(item.i) ? "[x] " : "[ ] ";
-    const line = `${cursor}[${item.key ?? " "}] ${mark}${item.label}`;
-    if (o.selected.includes(item.i))
-      out.push(theme.bold(theme.fg(C.gold, line)));
-    else
-      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
-  }
-  if (o.list.pages > 1)
-    out.push(theme.dim(`第 ${o.list.page + 1}/${o.list.pages} 页 - [n] 下一页 [b] 上一页`));
-  if (!o.single) {
-    out.push("");
-    out.push(theme.dim(`已选 ${o.selected.length} 张 - [Enter] 确认`));
-  }
-  return out.slice(0, maxLines);
-}
-var INSPECT_MAX_W = 38;
-var INSPECT_MIN_PAIR_W = 24;
-var INSPECT_GAP = 2;
-function inspectBody(rules, keywords) {
-  const body = [...rules];
-  if (keywords.length > 0) {
-    body.push("");
-    for (const k of keywords)
-      body.push(`${k.name}: ${k.text}`);
-  }
-  return body;
-}
-function inspectRows(overlay, width, height, theme) {
-  const alt = overlay.alt;
-  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
-  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
-  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
-  const current = {
-    caption: "当前",
-    data: {
-      key: null,
-      cost: overlay.cost,
-      name: overlay.name,
-      color: overlay.color,
-      type: overlay.type,
-      targeted: overlay.targeted,
-      rules: inspectBody(overlay.rules, overlay.keywords),
-      dim: false
-    }
-  };
-  const cols = [current];
-  if (paired && alt !== null) {
-    const other = {
-      caption: alt.side === "right" ? "升级后" : "未升级",
-      data: {
-        ...current.data,
-        cost: alt.cost,
-        name: alt.name,
-        rules: inspectBody(alt.rules, alt.keywords),
-        dim: true
-      }
-    };
-    cols.splice(alt.side === "right" ? 1 : 0, 0, other);
-  }
-  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
-  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
-  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
-  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
-  const gap = " ".repeat(INSPECT_GAP);
-  const out = [""];
-  if (paired)
-    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
-  for (let r = 0;r < h; r++)
-    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
-  out.push("");
-  const what = overlay.chip;
-  out.push(center(theme.dim(`${overlay.count > 1 ? `${what} ${overlay.index + 1}/${overlay.count} - ` : ""}[上/下/左/右] 切换  [Esc] 关闭`), width));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function powerDetailRows(overlay, width, height, theme) {
-  const w = Math.min(INSPECT_MAX_W, width - 4);
-  const rules = inspectBody(overlay.rules, overlay.keywords);
-  const data = {
-    key: null,
-    cost: null,
-    name: overlay.name,
-    color: overlay.color,
-    type: overlay.type,
-    targeted: false,
-    rules,
-    dim: false
-  };
-  const tallest = rules.reduce((m, l) => m + (l.length === 0 ? 1 : wrapPlain(l, w - 4).length), 0);
-  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - 3));
-  const box = cardBox(data, w, h, theme);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - w) / 2)));
-  const out = [""];
-  for (const row of box)
-    out.push(pad + row);
-  out.push("");
-  out.push(center(theme.dim("[Esc] 返回"), width));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function compendiumDetailRows(overlay, width, height, theme) {
-  const alt = overlay.alt;
-  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
-  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
-  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
-  const base = {
-    caption: "原版",
-    data: {
-      key: null,
-      cost: overlay.cost,
-      name: overlay.name,
-      color: overlay.color,
-      type: overlay.type,
-      targeted: overlay.targeted,
-      rules: inspectBody(overlay.rules, overlay.keywords),
-      dim: false
-    }
-  };
-  const cols = [base];
-  if (paired && alt !== null) {
-    cols.push({
-      caption: "升级版",
-      data: {
-        ...base.data,
-        cost: alt.cost,
-        name: alt.name,
-        rules: inspectBody(alt.rules, alt.keywords),
-        dim: true
-      }
-    });
-  }
-  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
-  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
-  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
-  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
-  const gap = " ".repeat(INSPECT_GAP);
-  const out = [""];
-  if (paired)
-    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
-  for (let r = 0;r < h; r++)
-    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
-  out.push("");
-  const navigation = overlay.prev === null || overlay.next === null ? "[Esc] 返回" : "[上/下/左/右] 切换  [Esc] 返回";
-  out.push(center(theme.dim(navigation), width));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function renderOverlay(overlay, width, height, theme, accent = C.current) {
-  const boxW = Math.min(width - 2, 76);
-  const bodyMax = Math.max(1, height - 4);
-  let title;
-  let body;
-  switch (overlay.kind) {
-    case "confirmQuit":
-      title = "退出？";
-      body = [
-        "离开尖塔，回到终端？",
-        theme.dim("每次行动后都会保存进度 - 随时可以继续。"),
-        "",
-        `${theme.bold("[y]")} 退出    ${theme.bold("[n]")} 继续游戏`
-      ];
-      break;
-    case "potionMenu": {
-      title = overlay.name;
-      const w = Math.min(width - 2, 76) - 4;
-      body = [
-        ...overlay.text !== null ? wrapPlain(overlay.text, w) : [],
-        overlay.targeted ? theme.dim("对目标投掷（需要战斗中）。") : theme.dim("随时可以饮用。"),
-        ...overlay.blocked !== null ? [theme.dim(`(${overlay.blocked})`)] : [],
-        "",
-        `${theme.bold("[u]")} 使用    ${theme.bold("[d]")} 丢弃    ${theme.bold("[Esc]")} 取消`
-      ];
-      break;
-    }
-    case "inspect":
-      return inspectRows(overlay, width, height, theme);
-    case "powerDetail":
-      return powerDetailRows(overlay, width, height, theme);
-    case "compendiumDetail":
-      return compendiumDetailRows(overlay, width, height, theme);
-    case "map": {
-      const out2 = renderMap(overlay.map, width, height, theme, accent);
-      return out2.slice(0, height).map((l) => padClip(l, width));
-    }
-    case "log": {
-      title = overlay.title;
-      const from = overlay.lines.length - Math.min(bodyMax, overlay.lines.length);
-      body = overlay.lines.slice(from).map((l, i) => from + i >= overlay.currentFrom ? theme.fg(C.text, l) : theme.dim(l));
-      if (body.length === 0)
-        body = [theme.dim("(还没有发生任何事)")];
-      break;
-    }
-    case "choice":
-      title = overlay.title;
-      body = choiceBody(overlay, theme, bodyMax, accent);
-      break;
-    case "list":
-      title = overlay.title;
-      body = plainListBody(overlay.list, theme, bodyMax, accent, boxW - 4);
-      break;
-  }
-  const box = boxLines(title, body.slice(0, bodyMax), boxW, theme);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - boxW) / 2)));
-  const out = box.map((l) => pad + l);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/frame.ts
-var MIN_COLS = 80;
-var MIN_ROWS = 24;
-function tooSmall(size) {
-  const { cols, rows } = size;
-  const lines = new Array(rows).fill("");
-  const mid = Math.floor(rows / 2);
-  const msg1 = "终端太小";
-  const msg2 = `需要至少 ${MIN_COLS}x${MIN_ROWS}（当前 ${cols}x${rows}）`;
-  if (mid - 1 >= 0)
-    lines[mid - 1] = center(msg1, cols);
-  if (mid + 1 < rows)
-    lines[mid + 1] = center(msg2, cols);
-  return lines.map((l) => padClip(l, cols));
-}
-function potionCell(h, theme, full) {
-  return h.potions.map((p) => p === null ? theme.dim("-") : theme.fg(C.good, full ? p.name : p.letter)).join(full ? " " : "");
-}
-function headerLine(view, cols, theme) {
-  const h = view.header;
-  if (!h)
-    return "";
-  const keys = `${h.keys.emerald ? "绿" : "-"}${h.keys.ruby ? "红" : "-"}${h.keys.sapphire ? "蓝" : "-"}`;
-  const name = theme.fg(h.accent, h.name);
-  const seed = theme.dim(h.seed);
-  const build = (potions) => [
-    theme.fg(C.hp, `生命 ${h.hp}/${h.maxHp}`),
-    theme.fg(C.gold, `金币 ${h.gold}`),
-    `层${h.floor} 幕${h.act}`,
-    `进阶${h.ascension}`,
-    `钥:${keys}`,
-    `药水 ${potions}`,
-    `牌组 ${h.deckCount}`,
-    `遗物 ${h.relicCount}`,
-    name,
-    seed
-  ];
-  const ladder = (cells) => [
-    cells,
-    cells.slice(0, 9),
-    [cells[0], cells[1], cells[2], cells[3], cells[5], cells[6], cells[7], cells[8]],
-    [cells[0], cells[1], cells[2], cells[5], cells[6], cells[7], cells[8]]
-  ];
-  for (const full of [true, false]) {
-    for (const t of ladder(build(potionCell(h, theme, full)))) {
-      const line = ` ${t.join(" | ")}`;
-      if (visibleWidth(line) <= cols)
-        return line;
-    }
-  }
-  const narrow = ladder(build(potionCell(h, theme, false)));
-  return ` ${narrow[narrow.length - 1].join(" | ")}`;
-}
-function screenLabel(view) {
-  const s = view.screen;
-  switch (s.kind) {
-    case "menu":
-      return "主菜单";
-    case "map":
-      return `地图 - 第${s.act}幕`;
-    case "combat":
-      return `战斗 - 第${s.turn}回合`;
-    default:
-      return s.title;
-  }
-}
-function renderBody(view, cols, bodyH, theme) {
-  const a = view.accent;
-  if (view.overlay)
-    return renderOverlay(view.overlay, cols, bodyH, theme, a);
-  const s = view.screen;
-  switch (s.kind) {
-    case "menu":
-      return renderMenu(s, cols, bodyH, theme);
-    case "map":
-      return renderMap(s, cols, bodyH, theme, a);
-    case "combat":
-      return renderCombat(s, view.targeting, cols, bodyH, theme, a);
-    case "neow":
-      return renderNeow(s, cols, bodyH, theme, a);
-    case "event":
-      return renderEvent(s, cols, bodyH, theme, a);
-    case "shop":
-      return renderShop(s, cols, bodyH, theme, a);
-    case "rest":
-      return renderRest(s, cols, bodyH, theme, a);
-    case "rewards":
-      return renderRewards(s, cols, bodyH, theme, a);
-    case "treasure":
-      return renderTreasure(s, cols, bodyH, theme, a);
-    case "gameOver":
-      return renderGameOver(s, cols, bodyH, theme, a);
-  }
-}
-function renderFrame(view, size, theme) {
-  const cols = Math.max(1, size.cols);
-  const rows = Math.max(1, size.rows);
-  if (cols < MIN_COLS || rows < MIN_ROWS)
-    return tooSmall({ cols, rows });
-  const lines = [];
-  lines.push(headerLine(view, cols, theme));
-  lines.push(theme.dim(rule(screenLabel(view), cols)));
-  const bodyH = rows - 3;
-  const tip = tipHeight(bodyH);
-  const screenH = bodyH - tip;
-  const body = renderBody(view, cols, screenH, theme);
-  for (let i = 0;i < screenH; i++)
-    lines.push(body[i] ?? "");
-  const toastInPanel = tip > 0 ? view.toast : null;
-  if (tip > 0)
-    lines.push(...renderTooltip(view.tooltip, cols, tip, theme, toastInPanel));
-  const bottom = view.toast !== null && toastInPanel === null ? theme.inverse(padClip(` ${view.toast}`, cols)) : theme.dim(padClip(view.hint, cols));
-  lines.push(bottom);
-  return lines.map((l) => padClip(l, cols));
-}
-
-// src/engine/combat/intents.ts
-function computeIntent(ctx, idx) {
-  const combat = ctx.combat;
-  if (!combat)
-    return null;
-  const m = combat.monsters[idx];
-  if (!m || m.isDead || m.isEscaped || m.halfDead || !m.move)
-    return null;
-  const def = ctx.bundle.monsters.get(m.id);
-  const move = def?.moves[m.move];
-  if (!move)
-    return null;
-  const fallback = {
-    kind: move.intent,
-    moveId: m.move,
-    damage: null,
-    hits: 0,
-    block: 0,
-    allyBlock: 0,
-    powers: [],
-    cards: [],
-    heal: 0,
-    summons: [],
-    hpLoss: 0,
-    partial: true
-  };
-  try {
-    const combatClone = structuredClone(combat);
-    const runClone = structuredClone(ctx.run);
-    const queue = new ActionQueue;
-    const dryCtx = {
-      ...ctx,
-      run: runClone,
-      combat: combatClone,
-      queue,
-      rng: () => {
-        throw new Error("rng not available in intent dry-run");
-      },
-      rt: { pending: null, currentItem: null, combatOver: null },
-      emit: () => {},
-      requestChoice: () => {
-        throw new Error("choice not available in intent dry-run");
-      }
-    };
-    const snapshot = (list) => new Map(list.map((p) => [p.id, p.amount]));
-    const playerBefore = snapshot(combatClone.player.powers);
-    const monsterBefore = combatClone.monsters.map((mm) => snapshot(mm.powers));
-    const monsterHpBefore = combatClone.monsters.map((mm) => mm.hp);
-    const playerHpBefore = runClone.hp;
-    let partial = false;
-    try {
-      move.execute(dryCtx, combatClone.monsters[idx]);
-    } catch {
-      partial = true;
-    }
-    let damage = null;
-    let hits = 0;
-    let block = 0;
-    let allyBlock = 0;
-    let heal = 0;
-    let hpLoss = 0;
-    const powers = [];
-    const cards = [];
-    const summons = [];
-    for (let a = queue.pop();a !== undefined; a = queue.pop()) {
-      if (a.kind === "damage" && a.target.kind === "player" && a.info.type === "attack") {
-        damage = a.info.amount;
-        hits++;
-      } else if (a.kind === "gainBlock" && a.target.kind === "monster") {
-        if (a.target.idx === idx)
-          block += a.amount;
-        else
-          allyBlock += a.amount;
-      } else if (a.kind === "applyPower") {
-        const target = a.target.kind === "player" ? "you" : a.target.kind === "monster" && a.target.idx === idx ? "self" : "ally";
-        const seen = powers.find((p) => p.powerId === a.powerId && p.target === target);
-        if (seen)
-          seen.amount += a.amount;
-        else
-          powers.push({ powerId: a.powerId, amount: a.amount, target });
-      } else if (a.kind === "makeTempCard") {
-        const seen = cards.find((c) => c.defId === a.defId && c.dest === a.dest);
-        if (seen)
-          seen.n += a.n;
-        else
-          cards.push({ defId: a.defId, n: a.n, dest: a.dest });
-      } else if (a.kind === "heal" && a.target.kind === "monster") {
-        heal += a.amount;
-      } else if (a.kind === "loseHp" && a.target.kind === "player") {
-        hpLoss += a.amount;
-      } else if (a.kind === "spawnMonster") {
-        summons.push(a.monsterId);
-      }
-    }
-    const addPower = (powerId, delta, target) => {
-      if (delta === 0)
-        return;
-      const seen = powers.find((p) => p.powerId === powerId && p.target === target);
-      if (seen)
-        seen.amount += delta;
-      else
-        powers.push({ powerId, amount: delta, target });
-    };
-    const diff = (before, after, target) => {
-      for (const p of after)
-        addPower(p.id, p.amount - (before.get(p.id) ?? 0), target);
-      for (const [id, amount] of before) {
-        if (!after.some((p) => p.id === id))
-          addPower(id, -amount, target);
-      }
-    };
-    diff(playerBefore, combatClone.player.powers, "you");
-    combatClone.monsters.forEach((mm, i) => {
-      diff(monsterBefore[i] ?? new Map, mm.powers, i === idx ? "self" : "ally");
-      heal += Math.max(0, mm.hp - (monsterHpBefore[i] ?? mm.hp));
-    });
-    hpLoss += Math.max(0, playerHpBefore - runClone.hp);
-    return {
-      kind: move.intent,
-      moveId: m.move,
-      damage,
-      hits,
-      block,
-      allyBlock,
-      powers,
-      cards,
-      heal,
-      summons,
-      hpLoss,
-      partial
-    };
-  } catch {
-    return fallback;
-  }
-}
-function getIntents(state, bundle) {
-  if (!state.combat)
-    return [];
-  const ctx = {
-    run: state.run,
-    combat: state.combat,
-    queue: new ActionQueue,
-    bundle,
-    rt: { pending: null, currentItem: null, combatOver: null },
-    rng: () => {
-      throw new Error("rng not available in intent computation");
-    },
-    asc: state.run.ascension,
-    emit: () => {},
-    requestChoice: () => {
-      throw new Error("choice not available in intent computation");
-    }
-  };
-  return state.combat.monsters.map((_, i) => computeIntent(ctx, i));
-}
-
-// src/engine/combat/preview.ts
-function worthPreviewing(bundle, card2) {
-  const def = bundle.cards.get(card2.defId);
-  if (!def)
-    return false;
-  return def.values.damage !== undefined || def.values.block !== undefined;
-}
-function computeCardPreview(ctx, iid, targetIdx) {
-  const combat = ctx.combat;
-  if (!combat)
-    return null;
-  const card2 = combat.cards[iid];
-  if (!card2 || !worthPreviewing(ctx.bundle, card2))
-    return null;
-  const def = ctx.bundle.cards.get(card2.defId);
-  if (!def)
-    return null;
-  try {
-    const combatClone = structuredClone(combat);
-    const runClone = structuredClone(ctx.run);
-    const queue = new ActionQueue;
-    const cardClone = combatClone.cards[iid];
-    if (!cardClone)
-      return null;
-    const dryCtx = {
-      ...ctx,
-      run: runClone,
-      combat: combatClone,
-      queue,
-      rng: () => {
-        throw new Error("rng not available in card preview");
-      },
-      rt: { pending: null, currentItem: null, combatOver: null },
-      emit: () => {},
-      requestChoice: () => {
-        throw new Error("choice not available in card preview");
-      },
-      card: cardClone,
-      target: targetIdx,
-      energyOnUse: cardClone.cost === -1 ? foldHook(ctx, PLAYER, "modifyXCost", combatClone.player.energy) : combatClone.player.energy,
-      upgraded: cardClone.upgrades > 0
-    };
-    let partial = false;
-    try {
-      if (def.primitives) {
-        const run = ctx.bundle.effects.get("__primitives");
-        if (!run)
-          throw new Error("primitives runner not registered");
-        run(dryCtx, def);
-      }
-      def.onPlay?.(dryCtx);
-    } catch {
-      partial = true;
-    }
-    let damage = null;
-    let hits = 0;
-    let block = 0;
-    for (let a = queue.pop();a !== undefined; a = queue.pop()) {
-      if (a.kind === "damage" && a.target.kind === "monster" && a.info.type === "attack") {
-        damage = a.info.amount;
-        hits++;
-      } else if (a.kind === "damageAllMonsters" && a.info.type === "attack") {
-        damage = a.amounts[targetIdx] ?? a.amounts[0] ?? 0;
-        hits++;
-      } else if (a.kind === "gainBlock" && a.target.kind === "player") {
-        block += a.amount;
-      }
-    }
-    if (damage === null && block === 0 && !partial)
-      return null;
-    return { damage, hits, block, partial };
-  } catch {
-    return null;
-  }
-}
-function previewCardAt(state, bundle, iid, targetIdx) {
-  if (!state.combat)
-    return null;
-  return computeCardPreview(previewCtx(state, bundle), iid, targetIdx);
-}
-function getCardPreviews(state, bundle, targetIdx) {
-  if (!state.combat)
-    return [];
-  const ctx = previewCtx(state, bundle);
-  return state.combat.player.piles.hand.map((iid) => computeCardPreview(ctx, iid, targetIdx));
-}
-function previewCtx(state, bundle) {
-  return {
-    run: state.run,
-    combat: state.combat,
-    queue: new ActionQueue,
-    bundle,
-    rt: { pending: null, currentItem: null, combatOver: null },
-    rng: () => {
-      throw new Error("rng not available in card preview");
-    },
-    asc: state.run.ascension,
-    emit: () => {},
-    requestChoice: () => {
-      throw new Error("choice not available in card preview");
-    }
-  };
 }
 
 // data/corpus/cards.json
@@ -42033,9 +34008,9 @@ var cards_default = [
 function pickUpgrade(text, upgraded) {
   let s = text.replace(/<br\s*\/?>/gi, `
 `);
-  s = s.replace(/\[\[([^[\]]*)\]\]/g, (_m, inner2) => {
-    const parts = inner2.split("|");
-    return parts[parts.length - 1] ?? inner2;
+  s = s.replace(/\[\[([^[\]]*)\]\]/g, (_m, inner) => {
+    const parts = inner.split("|");
+    return parts[parts.length - 1] ?? inner;
   });
   return s.replace(/\[([^[\]|]*)\|([^[\]]*)\]/g, (_m, base, up) => upgraded ? up : base);
 }
@@ -45077,6 +37052,1060 @@ var powers_default = [
   }
 ];
 
+// src/cli/text/zh-names.ts
+var CARD_ZH = {
+  ACCURACY: "精准",
+  ACROBATICS: "杂技",
+  ADRENALINE: "肾上腺素",
+  AFTER_IMAGE: "余像",
+  AGGREGATE: "汇集",
+  ALCHEMIZE: "炼制药水",
+  ALL_FOR_ONE: "万物一心",
+  ALL_OUT_ATTACK: "全力攻击",
+  ALPHA: "阿尔法",
+  AMPLIFY: "增幅",
+  ANGER: "愤怒",
+  APOTHEOSIS: "神化",
+  APPARITION: "灵体",
+  ARMAMENTS: "武装",
+  ASCENDERS_BANE: "进阶之灾",
+  AUTO_SHIELDS: "自动护盾",
+  A_THOUSAND_CUTS: "凌迟",
+  BACKFLIP: "后空翻",
+  BACKSTAB: "背刺",
+  BALL_LIGHTNING: "球状闪电",
+  BANDAGE_UP: "包扎",
+  BANE: "灾祸",
+  BARRAGE: "弹幕齐射",
+  BARRICADE: "壁垒",
+  BASH: "痛击",
+  BATTLE_HYMN: "战歌",
+  BATTLE_TRANCE: "战斗专注",
+  BEAM_CELL: "光束射线",
+  BECOME_ALMIGHTY: "力大无穷",
+  BERSERK: "狂暴",
+  BETA: "贝塔",
+  BIASED_COGNITION: "偏差认知",
+  BITE: "噬咬",
+  BLADE_DANCE: "刀刃之舞",
+  BLASPHEMY: "渎神",
+  BLIND: "致盲",
+  BLIZZARD: "暴雪",
+  BLOODLETTING: "放血",
+  BLOOD_FOR_BLOOD: "以血还血",
+  BLUDGEON: "重锤",
+  BLUR: "残影",
+  BODY_SLAM: "全身撞击",
+  BOOT_SEQUENCE: "启动流程",
+  BOUNCING_FLASK: "弹跳药瓶",
+  BOWLING_BASH: "碰撞连击",
+  BRILLIANCE: "光辉",
+  BRUTALITY: "残暴",
+  BUFFER: "缓冲",
+  BULLET_TIME: "子弹时间",
+  BULLSEYE: "瞄准靶心",
+  BURN: "灼伤",
+  BURNING_PACT: "燃烧契约",
+  BURST: "爆发",
+  CALCULATED_GAMBLE: "计算下注",
+  CALTROPS: "铁蒺藜",
+  CAPACITOR: "扩容",
+  CARNAGE: "残杀",
+  CARVE_REALITY: "改造现实",
+  CATALYST: "催化剂",
+  CHAOS: "混沌",
+  CHARGE_BATTERY: "充电",
+  CHILL: "冰寒",
+  CHOKE: "勒脖",
+  CHRYSALIS: "结茧",
+  CLASH: "交锋",
+  CLAW: "爪击",
+  CLEAVE: "顺劈斩",
+  CLOAK_AND_DAGGER: "斗篷与匕首",
+  CLOTHESLINE: "金刚臂",
+  CLUMSY: "笨拙",
+  COLD_SNAP: "寒流",
+  COLLECT: "收集",
+  COMBUST: "自燃",
+  COMPILE_DRIVER: "编译冲击",
+  CONCENTRATE: "全神贯注",
+  CONCLUDE: "结末",
+  CONJURE_BLADE: "聚能成刃",
+  CONSECRATE: "供奉",
+  CONSUME: "耗尽",
+  COOLHEADED: "冷静头脑",
+  CORE_SURGE: "核心电涌",
+  CORPSE_EXPLOSION: "尸爆术",
+  CORRUPTION: "腐化",
+  CREATIVE_AI: "创造性AI",
+  CRESCENDO: "渐强",
+  CRIPPLING_CLOUD: "致残毒云",
+  CRUSH_JOINTS: "粉碎关节",
+  CURSE_OF_THE_BELL: "铃铛的诅咒",
+  CUT_THROUGH_FATE: "斩破命运",
+  DAGGER_SPRAY: "匕首雨",
+  DAGGER_THROW: "投掷匕首",
+  DARKNESS: "漆黑",
+  DARK_EMBRACE: "黑暗之拥",
+  DARK_SHACKLES: "黑暗镣铐",
+  DASH: "冲刺",
+  DAZED: "晕眩",
+  DEADLY_POISON: "致命毒药",
+  DECAY: "腐朽",
+  DECEIVE_REALITY: "欺瞒现实",
+  DEEP_BREATH: "深呼吸",
+  DEFEND_BLUE: "防御",
+  DEFEND_GREEN: "防御",
+  DEFEND_PURPLE: "防御",
+  DEFEND_RED: "防御",
+  DEFLECT: "偏折",
+  DEFRAGMENT: "碎片整理",
+  DEMON_FORM: "恶魔形态",
+  DEUS_EX_MACHINA: "机械降神",
+  DEVA_FORM: "天人形态",
+  DEVOTION: "虔信",
+  DIE_DIE_DIE: "死吧死吧死吧",
+  DISARM: "缴械",
+  DISCOVERY: "发现",
+  DISTRACTION: "声东击西",
+  DODGE_AND_ROLL: "闪躲翻滚",
+  DOOM_AND_GLOOM: "愁云惨淡",
+  DOPPELGANGER: "双重存在",
+  DOUBLE_ENERGY: "双倍能量",
+  DOUBLE_TAP: "双发",
+  DOUBT: "疑虑",
+  DRAMATIC_ENTRANCE: "闪亮登场",
+  DROPKICK: "飞身踢",
+  DUALCAST: "双重释放",
+  DUAL_WIELD: "双持",
+  ECHO_FORM: "回响形态",
+  ELECTRODYNAMICS: "电动力学",
+  EMPTY_BODY: "化体为空",
+  EMPTY_FIST: "化拳为空",
+  EMPTY_MIND: "化智为空",
+  ENDLESS_AGONY: "无尽苦痛",
+  ENLIGHTENMENT: "开悟",
+  ENTRENCH: "巩固",
+  ENVENOM: "涂毒",
+  EQUILIBRIUM: "均衡",
+  ERUPTION: "暴怒",
+  ESCAPE_PLAN: "逃脱计划",
+  ESTABLISHMENT: "确立基础",
+  EVALUATE: "评估",
+  EVISCERATE: "内脏切除",
+  EVOLVE: "进化",
+  EXHUME: "发掘",
+  EXPERTISE: "独门技术",
+  EXPUNGER: "灭除之刃",
+  FAME_AND_FORTUNE: "名利双收",
+  FASTING: "斋戒",
+  FEAR_NO_EVIL: "不惧妖邪",
+  FEED: "狂宴",
+  FEEL_NO_PAIN: "无惧疼痛",
+  FIEND_FIRE: "恶魔之焰",
+  FINESSE: "妙计",
+  FINISHER: "终结技",
+  FIRE_BREATHING: "火焰吐息",
+  FISSION: "裂变",
+  FLAME_BARRIER: "火焰屏障",
+  FLASH_OF_STEEL: "亮剑",
+  FLECHETTES: "飞镖",
+  FLEX: "活动肌肉",
+  FLURRY_OF_BLOWS: "疾风连击",
+  FLYING_KNEE: "飞膝",
+  FLYING_SLEEVES: "流云飞袖",
+  FOLLOW_UP: "追击",
+  FOOTWORK: "灵动步法",
+  FORCE_FIELD: "力场",
+  FOREIGN_INFLUENCE: "他山之石",
+  FORESIGHT: "先见之明",
+  FORETHOUGHT: "预谋",
+  FTL: "超越光速",
+  FUSION: "聚变",
+  GENETIC_ALGORITHM: "遗传算法",
+  GHOSTLY_ARMOR: "幽灵铠甲",
+  GLACIER: "冰川",
+  GLASS_KNIFE: "玻璃刀刃",
+  GOOD_INSTINCTS: "优秀直觉",
+  GO_FOR_THE_EYES: "眼部攻击",
+  GRAND_FINALE: "华丽收场",
+  HALT: "停顿",
+  HAND_OF_GREED: "贪婪之手",
+  HAVOC: "破灭",
+  HEADBUTT: "头槌",
+  HEATSINKS: "散热片",
+  HEAVY_BLADE: "重刃",
+  HEEL_HOOK: "足跟勾",
+  HELLO_WORLD: "你好，世界",
+  HEMOKINESIS: "御血术",
+  HOLOGRAM: "全息影像",
+  HYPERBEAM: "超能光束",
+  IMMOLATE: "燔祭",
+  IMPATIENCE: "急躁",
+  IMPERVIOUS: "岿然不动",
+  INDIGNATION: "义愤填膺",
+  INFERNAL_BLADE: "地狱之刃",
+  INFINITE_BLADES: "无限刀刃",
+  INFLAME: "燃烧",
+  INJURY: "受伤",
+  INNER_PEACE: "内心宁静",
+  INSIGHT: "洞见",
+  INTIMIDATE: "威吓",
+  IRON_WAVE: "铁斩波",
+  JACK_OF_ALL_TRADES: "花样百出",
+  JAX: "J.A.X.",
+  JUDGMENT: "审判",
+  JUGGERNAUT: "势不可当",
+  JUST_LUCKY: "幸运一击",
+  LEAP: "飞跃",
+  LEG_SWEEP: "扫腿",
+  LESSON_LEARNED: "勤学精进",
+  LIKE_WATER: "如水",
+  LIMIT_BREAK: "突破极限",
+  LIVE_FOREVER: "永生不死",
+  LOOP: "循环",
+  MACHINE_LEARNING: "机器学习",
+  MADNESS: "疯狂",
+  MAGNETISM: "磁力",
+  MALAISE: "萎靡",
+  MASTERFUL_STAB: "精巧刺击",
+  MASTER_OF_STRATEGY: "战略大师",
+  MASTER_REALITY: "操控现实",
+  MAYHEM: "乱战",
+  MEDITATE: "冥想",
+  MELTER: "熔化",
+  MENTAL_FORTRESS: "心灵堡垒",
+  METALLICIZE: "金属化",
+  METAMORPHOSIS: "羽化",
+  METEOR_STRIKE: "陨石打击",
+  MIND_BLAST: "心灵震慑",
+  MIRACLE: "奇迹",
+  MULTI_CAST: "多重释放",
+  NECRONOMICURSE: "死灵诅咒",
+  NEUTRALIZE: "中和",
+  NIGHTMARE: "夜魇",
+  NIRVANA: "涅槃",
+  NORMALITY: "凡庸",
+  NOXIOUS_FUMES: "毒雾",
+  OFFERING: "祭品",
+  OMEGA: "欧米伽",
+  OMNISCIENCE: "通晓万物",
+  OUTMANEUVER: "抢占先机",
+  OVERCLOCK: "超频",
+  PAIN: "疼痛",
+  PANACEA: "万能药",
+  PANACHE: "神气制胜",
+  PANIC_BUTTON: "应急按钮",
+  PARASITE: "寄生",
+  PERFECTED_STRIKE: "完美打击",
+  PERSEVERANCE: "坚韧",
+  PHANTASMAL_KILLER: "幻影杀手",
+  PIERCING_WAIL: "尖啸",
+  POISONED_STAB: "带毒刺击",
+  POMMEL_STRIKE: "剑柄打击",
+  POWER_THROUGH: "硬撑",
+  PRAY: "祈祷",
+  PREDATOR: "猎杀者",
+  PREPARED: "早有准备",
+  PRESSURE_POINTS: "点穴",
+  PRIDE: "傲慢",
+  PROSTRATE: "五体投地",
+  PROTECT: "护身",
+  PUMMEL: "连续拳",
+  PURITY: "净化",
+  QUICK_SLASH: "快斩",
+  RAGE: "狂怒",
+  RAGNAROK: "诸神之黄昏",
+  RAINBOW: "彩虹",
+  RAMPAGE: "暴走",
+  REACH_HEAVEN: "立地升天",
+  REAPER: "死亡收割",
+  REBOOT: "重启",
+  REBOUND: "弹回",
+  RECKLESS_CHARGE: "无谋冲锋",
+  RECURSION: "递归",
+  RECYCLE: "回收",
+  REFLEX: "本能反应",
+  REGRET: "悔恨",
+  REINFORCED_BODY: "硬化机体",
+  REPROGRAM: "重编程",
+  RIDDLE_WITH_HOLES: "千穿百刺",
+  RIP_AND_TEAR: "狂乱撕扯",
+  RITUAL_DAGGER: "仪式匕首",
+  RUPTURE: "撕裂",
+  RUSHDOWN: "猛虎下山",
+  SADISTIC_NATURE: "残虐天性",
+  SAFETY: "平安",
+  SANCTITY: "圣洁",
+  SANDS_OF_TIME: "时之沙",
+  SASH_WHIP: "腰带抽打",
+  SCRAPE: "刮削",
+  SCRAWL: "潦草急就",
+  SEARING_BLOW: "灼热攻击",
+  SECOND_WIND: "重振精神",
+  SECRET_TECHNIQUE: "秘密技法",
+  SECRET_WEAPON: "秘密武器",
+  SEEING_RED: "盛怒",
+  SEEK: "搜寻",
+  SELF_REPAIR: "自我修复",
+  SENTINEL: "哨卫",
+  SETUP: "部署",
+  SEVER_SOUL: "断魂斩",
+  SHAME: "羞耻",
+  SHIV: "小刀",
+  SHOCKWAVE: "震荡波",
+  SHRUG_IT_OFF: "耸肩无视",
+  SIGNATURE_MOVE: "招牌技",
+  SIMMERING_FURY: "怒火中烧",
+  SKEWER: "串刺",
+  SKIM: "快速检索",
+  SLICE: "切割",
+  SLIMED: "黏液",
+  SMITE: "惩恶",
+  SNEAKY_STRIKE: "隐秘打击",
+  SPIRIT_SHIELD: "精神护盾",
+  SPOT_WEAKNESS: "观察弱点",
+  STACK: "堆栈",
+  STATIC_DISCHARGE: "静电释放",
+  STEAM_BARRIER: "蒸汽护壁",
+  STORM: "雷暴",
+  STORM_OF_STEEL: "钢铁风暴",
+  STREAMLINE: "精简改良",
+  STRIKE_BLUE: "打击",
+  STRIKE_GREEN: "打击",
+  STRIKE_PURPLE: "打击",
+  STRIKE_RED: "打击",
+  STUDY: "研习",
+  SUCKER_PUNCH: "突然一拳",
+  SUNDER: "分离",
+  SURVIVOR: "生存者",
+  SWEEPING_BEAM: "扫荡射线",
+  SWIFT_STRIKE: "迅捷打击",
+  SWIVEL: "旋身",
+  SWORD_BOOMERANG: "飞剑回旋镖",
+  TACTICIAN: "战术大师",
+  TALK_TO_THE_HAND: "以手拒之",
+  TANTRUM: "发泄",
+  TEMPEST: "暴风雨",
+  TERROR: "恐怖",
+  THE_BOMB: "炸弹",
+  THINKING_AHEAD: "深谋远虑",
+  THIRD_EYE: "天眼",
+  THROUGH_VIOLENCE: "以暴易暴",
+  THUNDERCLAP: "闪电霹雳",
+  THUNDER_STRIKE: "雷霆打击",
+  TOOLS_OF_THE_TRADE: "必备工具",
+  TRANQUILITY: "安宁",
+  TRANSMUTATION: "转化",
+  TRIP: "绊倒",
+  TRUE_GRIT: "坚毅",
+  TURBO: "内核加速",
+  TWIN_STRIKE: "双重打击",
+  UNLOAD: "乾坤一掷",
+  UPPERCUT: "上勾拳",
+  VAULT: "腾跃",
+  VIGILANCE: "警惕",
+  VIOLENCE: "暴力",
+  VOID: "虚空",
+  WALLOP: "当头棒喝",
+  WARCRY: "战吼",
+  WAVE_OF_THE_HAND: "摆手",
+  WEAVE: "迂回",
+  WELL_LAID_PLANS: "计划妥当",
+  WHEEL_KICK: "回环踢",
+  WHIRLWIND: "旋风斩",
+  WHITE_NOISE: "白噪声",
+  WILD_STRIKE: "狂野打击",
+  WINDMILL_STRIKE: "旋转打击",
+  WISH: "许愿",
+  WORSHIP: "敬拜",
+  WOUND: "伤口",
+  WRAITH_FORM: "幽魂形态",
+  WREATH_OF_FLAME: "火焰纹",
+  WRITHE: "苦恼",
+  ZAP: "电击"
+};
+var RELIC_ZH = {
+  AKABEKO: "赤牛",
+  ANCHOR: "锚",
+  ANCIENT_TEA_SET: "古茶具套装",
+  ART_OF_WAR: "孙子兵法",
+  ASTROLABE: "星盘",
+  BAG_OF_MARBLES: "弹珠袋",
+  BAG_OF_PREPARATION: "准备背包",
+  BIRD_FACED_URN: "鸟面瓮",
+  BLACK_BLOOD: "黑暗之血",
+  BLACK_STAR: "黑星",
+  BLOODY_IDOL: "鲜血神像",
+  BLOOD_VIAL: "小血瓶",
+  BLUE_CANDLE: "蓝蜡烛",
+  BOTTLED_FLAME: "瓶装火焰",
+  BOTTLED_LIGHTNING: "瓶装闪电",
+  BOTTLED_TORNADO: "瓶装旋风",
+  BRIMSTONE: "硫磺",
+  BRONZE_SCALES: "铜制鳞片",
+  BURNING_BLOOD: "燃烧之血",
+  BUSTED_CROWN: "破碎金冠",
+  CALIPERS: "外卡钳",
+  CALLING_BELL: "召唤铃铛",
+  CAPTAINS_WHEEL: "舵盘",
+  CAULDRON: "大锅",
+  CENTENNIAL_PUZZLE: "百年积木",
+  CERAMIC_FISH: "陶瓷小鱼",
+  CHAMPION_BELT: "冠军腰带",
+  CHARONS_ASHES: "卡戎之灰",
+  CHEMICAL_X: "化学物X",
+  CIRCLET: "头环",
+  CLOAK_CLASP: "斗篷扣",
+  CLOCKWORK_SOUVENIR: "齿轮工艺品",
+  COFFEE_DRIPPER: "咖啡滤杯",
+  CRACKED_CORE: "破损核心",
+  CULTIST_HEADPIECE: "邪教徒头套",
+  CURSED_KEY: "诅咒钥匙",
+  DAMARU: "手摇鼓",
+  DARKSTONE_PERIAPT: "黑石护符",
+  DATA_DISK: "数据磁盘",
+  DEAD_BRANCH: "枯木树枝",
+  DISCERNING_MONOCLE: "鉴识单片眼镜",
+  DOLLYS_MIRROR: "多利之镜",
+  DREAM_CATCHER: "捕梦网",
+  DUALITY: "两仪",
+  DU_VU_DOLL: "毒巫娃娃",
+  ECTOPLASM: "灵体外质",
+  EMOTION_CHIP: "情感芯片",
+  EMPTY_CAGE: "空鸟笼",
+  ENCHIRIDION: "英雄宝典",
+  ETERNAL_FEATHER: "永恒羽毛",
+  FACE_OF_CLERIC: "牧师的脸",
+  FASTING: "斋戒",
+  FOSSILIZED_HELIX: "螺类化石",
+  FROZEN_CORE: "冻结核心",
+  FROZEN_EGG: "冻结之蛋",
+  FROZEN_EYE: "冻结之眼",
+  FUSION_HAMMER: "融合之锤",
+  GAMBLING_CHIP: "赌博筹码",
+  GINGER: "生姜",
+  GIRYA: "壶铃",
+  GOLDEN_EYE: "黄金眼",
+  GOLDEN_IDOL: "金神像",
+  GOLD_PLATED_CABLES: "镀金缆线",
+  GREMLIN_HORN: "地精之角",
+  GREMLIN_VISAGE: "地精容貌",
+  HAND_DRILL: "手钻",
+  HAPPY_FLOWER: "开心小花",
+  HOLY_WATER: "圣水",
+  HORN_CLEAT: "船夹板",
+  HOVERING_KITE: "悬浮风筝",
+  ICE_CREAM: "冰淇淋",
+  INCENSE_BURNER: "香炉",
+  INK_BOTTLE: "墨水瓶",
+  INSERTER: "机械臂",
+  JUZU_BRACELET: "佛珠手链",
+  KUNAI: "苦无",
+  LANTERN: "灯笼",
+  LEES_WAFFLE: "李家华夫饼",
+  LETTER_OPENER: "开信刀",
+  LIZARD_TAIL: "蜥蜴尾巴",
+  MAGIC_FLOWER: "魔法花",
+  MANGO: "芒果",
+  MARK_OF_PAIN: "痛楚印记",
+  MARK_OF_THE_BLOOM: "绽放印记",
+  MATRYOSHKA: "套娃",
+  MAW_BANK: "巨口储蓄罐",
+  MEAL_TICKET: "餐券",
+  MEAT_ON_THE_BONE: "带骨肉",
+  MEDICAL_KIT: "医药箱",
+  MELANGE: "美琅脂",
+  MEMBERSHIP_CARD: "会员卡",
+  MERCURY_HOURGLASS: "水银沙漏",
+  MOLTEN_EGG: "熔火之蛋",
+  MUMMIFIED_HAND: "干瘪之手",
+  MUTAGENIC_STRENGTH: "突变之力",
+  NECRONOMICON: "死灵之书",
+  NEOWS_LAMENT: "涅奥的悲恸",
+  NILRYS_CODEX: "尼利的宝典",
+  NINJA_SCROLL: "忍术卷轴",
+  NIRVANA: "涅槃",
+  NLOTHS_GIFT: "恩洛斯的礼物",
+  NLOTHS_HUNGRY_FACE: "恩洛斯的饥饿的脸",
+  NUCLEAR_BATTERY: "核能电池",
+  NUNCHAKU: "双节棍",
+  ODDLY_SMOOTH_STONE: "意外光滑的石头",
+  ODD_MUSHROOM: "奇怪蘑菇",
+  OLD_COIN: "古钱币",
+  OMAMORI: "御守",
+  ORANGE_PELLETS: "橙色药丸",
+  ORICHALCUM: "奥利哈钢",
+  ORNAMENTAL_FAN: "精致折扇",
+  ORRERY: "星系仪",
+  PANDORAS_BOX: "潘多拉的魔盒",
+  PANTOGRAPH: "缩放仪",
+  PAPER_KRANE: "纸鹤",
+  PAPER_PHROG: "纸蛙",
+  PEACE_PIPE: "宁静烟斗",
+  PEAR: "梨子",
+  PEN_NIB: "钢笔尖",
+  PHILOSOPHERS_STONE: "贤者之石",
+  POCKETWATCH: "怀表",
+  POTION_BELT: "药水腰带",
+  PRAYER_WHEEL: "转经轮",
+  PRESERVED_INSECT: "昆虫标本",
+  PRISMATIC_SHARD: "棱镜碎片",
+  PURE_WATER: "至纯之水",
+  QUESTION_CARD: "问号牌",
+  RED_CIRCLET: "红头环",
+  RED_MASK: "红面具",
+  RED_SKULL: "红头骨",
+  REGAL_PILLOW: "皇家枕头",
+  RING_OF_THE_SERPENT: "长蛇戒指",
+  RING_OF_THE_SNAKE: "蛇之戒指",
+  RUNIC_CAPACITOR: "符文电容器",
+  RUNIC_CUBE: "符文立方体",
+  RUNIC_DOME: "符文圆顶",
+  RUNIC_PYRAMID: "符文金字塔",
+  SACRED_BARK: "神圣树皮",
+  SELF_FORMING_CLAY: "自成型黏土",
+  SHOVEL: "铲子",
+  SHURIKEN: "手里剑",
+  SINGING_BOWL: "颂钵",
+  SLAVERS_COLLAR: "奴隶贩子颈环",
+  SLING_OF_COURAGE: "勇气投石索",
+  SMILING_MASK: "微笑面具",
+  SNECKO_EYE: "异蛇之眼",
+  SNECKO_SKULL: "异蛇头骨",
+  SOZU: "添水",
+  SPIRIT_POOP: "精灵便便",
+  SSSERPENT_HEAD: "蛇的头",
+  STONE_CALENDAR: "历石",
+  STRANGE_SPOON: "奇怪的勺子",
+  STRAWBERRY: "草莓",
+  STRIKE_DUMMY: "打击木偶",
+  SUNDIAL: "日晷",
+  SYMBIOTIC_VIRUS: "共生病毒",
+  TEARDROP_LOCKET: "泪滴吊坠盒",
+  THE_ABACUS: "算盘",
+  THE_BOOT: "发条靴",
+  THE_COURIER: "送货员",
+  THE_SPECIMEN: "生物样本",
+  THREAD_AND_NEEDLE: "针线",
+  TINGSHA: "铜钹",
+  TINY_CHEST: "小宝箱",
+  TINY_HOUSE: "小屋子",
+  TOOLBOX: "工具箱",
+  TORII: "鸟居",
+  TOUGH_BANDAGES: "结实绷带",
+  TOXIC_EGG: "毒素之蛋",
+  TOY_ORNITHOPTER: "玩具扑翼飞机",
+  TUNGSTEN_ROD: "钨合金棍",
+  TURNIP: "萝卜",
+  TWISTED_FUNNEL: "扭曲漏斗",
+  UNCEASING_TOP: "不休陀螺",
+  VAJRA: "金刚杵",
+  VELVET_CHOKER: "天鹅绒颈圈",
+  VIOLET_LOTUS: "紫色莲花",
+  WARPED_TONGS: "弯曲铁钳",
+  WAR_PAINT: "战纹涂料",
+  WHETSTONE: "磨刀石",
+  WHITE_BEAST_STATUE: "白兽雕像",
+  WING_BOOTS: "羽翼之靴",
+  WRIST_BLADE: "袖剑"
+};
+var POTION_ZH = {
+  AMBROSIA: "仙馔密酒",
+  ANCIENT_POTION: "先古药水",
+  ATTACK_POTION: "攻击药水",
+  BLESSING_OF_THE_FORGE: "熔炉的祝福",
+  BLOCK_POTION: "格挡药水",
+  BLOOD_POTION: "鲜血药水",
+  BOTTLED_MIRACLE: "瓶装奇迹",
+  COLORLESS_POTION: "无色药水",
+  CULTIST_POTION: "邪教徒药水",
+  CUNNING_POTION: "狡诈药水",
+  DEXTERITY_POTION: "敏捷药水",
+  DISTILLED_CHAOS: "精炼混沌",
+  DUPLICATION_POTION: "复制药水",
+  ELIXIR: "万灵药水",
+  ELIXIR_POTION: "不死药",
+  ENERGY_POTION: "能量药水",
+  ENTROPIC_BREW: "混沌药水",
+  ESSENCE_OF_DARKNESS: "暗之精华",
+  ESSENCE_OF_STEEL: "钢之精华",
+  EXPLOSIVE_POTION: "爆炸药水",
+  FAIRY_POTION: "瓶中精灵",
+  FEAR_POTION: "恐惧药水",
+  FIRE_POTION: "火焰药水",
+  FLEX_POTION: "类固醇药水",
+  FOCUS_POTION: "集中药水",
+  FRUIT_JUICE: "果汁",
+  GAMBLERS_BREW: "赌徒特酿",
+  GHOST_IN_A_JAR: "罐装幽灵",
+  HEART_OF_IRON: "铁之心",
+  LIQUID_BRONZE: "流动铜液",
+  LIQUID_MEMORIES: "液态记忆",
+  POISON_POTION: "毒药水",
+  POTION_OF_CAPACITY: "扩容药水",
+  POWER_POTION: "能力药水",
+  REGEN_POTION: "再生药水",
+  SKILL_POTION: "技能药水",
+  SMOKE_BOMB: "烟雾弹",
+  SNECKO_OIL: "异蛇之油",
+  SPEED_POTION: "速度药水",
+  STANCE_POTION: "姿态药水",
+  STRENGTH_POTION: "力量药水",
+  SWIFT_POTION: "迅捷药水",
+  WEAK_POTION: "虚弱药水"
+};
+var POWER_ZH = {
+  ACCURACY: "精准",
+  AFTER_IMAGE: "余像",
+  AMPLIFY: "增幅",
+  ANGRY: "生气",
+  ARTIFACT: "人工制品",
+  ASLEEP: "沉睡",
+  ATTACK_BURN: "攻击烧毁",
+  BACK_ATTACK: "后方攻击",
+  BARRICADE: "壁垒",
+  BATTLE_HYMN: "战歌",
+  BEAT_OF_DEATH: "死亡律动",
+  BERSERK: "狂暴",
+  BIAS: "偏差",
+  BLASPHEMER: "亵渎者",
+  BLOCK_RETURN: "格挡返还",
+  BLUR: "残影",
+  BRUTALITY: "残暴",
+  BUFFER: "缓冲",
+  BURST: "爆发",
+  CANNOT_CHANGE_STANCE: "不能改变姿态",
+  CHOKED: "勒脖",
+  COLLECT: "收集",
+  COMBUST: "自燃",
+  CONFUSED: "混乱",
+  CONSERVE: "保留",
+  CONSTRICTED: "缠绕",
+  CORPSE_EXPLOSION: "尸爆术",
+  CORRUPTION: "腐化",
+  CREATIVE_AI: "创造性AI",
+  CURIOSITY: "好奇",
+  CURL_UP: "蜷身",
+  DARK_EMBRACE: "黑暗之拥",
+  DEMON_FORM: "恶魔形态",
+  DEVA: "提婆",
+  DEVOTION: "虔诚",
+  DEXTERITY: "敏捷",
+  DOUBLE_DAMAGE: "双倍伤害",
+  DOUBLE_TAP: "双发",
+  DRAW: "抽牌",
+  DRAW_CARD_NEXT_TURN: "下回合抽牌",
+  DRAW_REDUCTION: "抽牌变少",
+  DUPLICATION: "复制",
+  ECHO_FORM: "回响形态",
+  ELECTRO: "电动力学",
+  ENERGIZED: "能量提升",
+  ENRAGE: "激怒",
+  ENTANGLED: "缠身",
+  ENVENOM: "涂毒",
+  EQUILIBRIUM: "均衡",
+  ESTABLISHMENT: "确立基础",
+  EVOLVE: "进化",
+  EXPLOSIVE: "爆炸",
+  FADING: "消逝",
+  FASTING: "斋戒",
+  FEEL_NO_PAIN: "无惧疼痛",
+  FIRE_BREATHING: "火焰吐息",
+  FLAME_BARRIER: "火焰屏障",
+  FLIGHT: "飞行",
+  FOCUS: "集中",
+  FORESIGHT: "先见之明",
+  FRAIL: "脆弱",
+  FREE_ATTACK_POWER: "免费攻击",
+  GENERIC_STRENGTH_UP: "镣铐",
+  GROWTH: "成长",
+  HEATSINK: "散热",
+  HELLO_WORLD: "你好",
+  HEX: "邪咒",
+  INFINITE_BLADES: "无限刀刃",
+  INTANGIBLE: "无实体",
+  INVINCIBLE: "坚不可摧",
+  JUGGERNAUT: "势不可当",
+  LIFE_LINK: "生命链接",
+  LIGHTNING_MASTERY: "闪电精通",
+  LIKE_WATER: "如水",
+  LIVE_FOREVER: "永生",
+  LOCK_ON: "跟踪锁定",
+  LOOP: "循环",
+  LOSE_DEXTERITY: "敏捷降低",
+  LOSE_STRENGTH: "力量降低",
+  MAGNETISM: "磁力",
+  MALLEABLE: "柔韧",
+  MANTRA: "真言",
+  MARK: "标记",
+  MASTER_REALITY: "操控现实",
+  MAYHEM: "乱战",
+  MENTAL_FORTRESS: "心灵堡垒",
+  METALLICIZE: "金属化",
+  MINION: "爪牙",
+  MINION_LEADER: "仆从首领",
+  MODE_SHIFT: "形态转换",
+  NEXT_TURN_BLOCK: "下回合格挡",
+  NIGHTMARE: "噩梦",
+  NIRVANA: "涅槃",
+  NOXIOUS_FUMES: "毒雾",
+  NO_BLOCK: "无格挡",
+  NO_DRAW: "无法抽牌",
+  NO_SKILLS: "禁用技能",
+  NULLIFY_ATTACK: "无视攻击",
+  OMEGA: "欧米伽",
+  PAINFUL_STABS: "疼痛戳刺",
+  PANACHE: "神气制胜",
+  PEN_NIB: "钢笔尖",
+  PHANTASMAL: "幻影",
+  PLATED_ARMOR: "多层护甲",
+  POISON: "中毒",
+  RAGE: "愤怒",
+  REACTIVE: "反应",
+  REBOUND: "弹回",
+  RECHARGING_CORE: "充能核心",
+  REGEN: "再生",
+  REGENERATE: "再生",
+  REPAIR: "修理",
+  RETAIN_CARDS: "保留卡牌",
+  RITUAL: "仪式",
+  RUPTURE: "撕裂",
+  RUSHDOWN: "突袭",
+  SADISTIC: "残虐",
+  SHACKLED: "镣铐",
+  SHARP_HIDE: "锋利外壳",
+  SHIFTING: "变化",
+  SKILL_BURN: "技能烧毁",
+  SLOW: "缓慢",
+  SPLIT: "分裂",
+  SPORE_CLOUD: "孢子云",
+  STASIS: "凝滞",
+  STATIC_DISCHARGE: "静电释放",
+  STORM: "雷暴",
+  STRENGTH: "力量",
+  STRIKE_UP: "打击提升",
+  STUDY: "研习",
+  SURROUNDED: "夹击",
+  THE_BOMB: "炸弹",
+  THIEVERY: "偷窃",
+  THORNS: "荆棘",
+  THOUSAND_CUTS: "凌迟",
+  TIME_MAZE: "时间迷宫",
+  TIME_WARP: "时间扭曲",
+  TOOLS_OF_THE_TRADE: "必备工具",
+  UNAWAKENED: "未觉醒",
+  VAULT: "腾跃",
+  VIGOR: "活力",
+  VULNERABLE: "易伤",
+  WAVE_OF_THE_HAND: "摆手",
+  WEAK: "虚弱",
+  WINTER: "寒冬",
+  WRAITH_FORM: "幽魂形态",
+  WRATH_NEXT_TURN: "蛰伏怒火",
+  AWAKENED_REBIRTH: "重生",
+  A_THOUSAND_CUTS: "凌迟",
+  BLOOD_FOR_BLOOD: "以血还血",
+  CHANNEL_TALLY: "通灵计数",
+  CLAW_BUFF: "爪击强化",
+  CORPSE_EXPLOSION_POWER: "尸爆术",
+  HEAL_FOR_UNBLOCKED_DAMAGE: "吸血",
+  MANTRA_GAINED: "真言获得",
+  MASTERFUL_STAB: "精巧刺击",
+  NIGHTMARE_POWER: "夜魇",
+  NORMALITY: "凡庸",
+  PAIN: "疼痛",
+  PLATED_ARMOR_BREAK_STUN: "铠甲破裂眩晕",
+  REGROW: "生命链接",
+  STRENGTH_UP: "力量提升",
+  WELL_LAID_PLANS: "计划妥当",
+  WRAITH_FORM_POWER: "幽魂形态"
+};
+var MONSTER_ZH = {
+  ACID_SLIME_L: "酸液史莱姆（大）",
+  ACID_SLIME_M: "酸液史莱姆（中）",
+  ACID_SLIME_S: "酸液史莱姆（小）",
+  AWAKENED_ONE: "觉醒者",
+  BEAR: "熊",
+  BLUE_SLAVER: "蓝奴隶贩子",
+  BOOK_OF_STABBING: "扎人的书",
+  BRONZE_AUTOMATON: "铜制机械人偶",
+  BRONZE_ORB: "铜球",
+  BYRD: "异鸟",
+  CENTURION: "百夫长",
+  CHOSEN: "被拣选者",
+  CORRUPT_HEART: "腐化之心",
+  THE_HEART: "腐化之心",
+  CULTIST: "邪教徒",
+  DAGGER: "匕首",
+  DARKLING: "小黑",
+  DECA: "八体",
+  DONU: "甜圈",
+  EXPLODER: "爆炸机",
+  FAT_GREMLIN: "胖地精",
+  FUNGI_BEAST: "真菌兽",
+  GIANT_HEAD: "大脑袋",
+  GREEN_LOUSE: "绿虱虫",
+  GREMLIN_LEADER: "地精首领",
+  GREMLIN_NOB: "地精大块头",
+  GREMLIN_WIZARD: "地精法师",
+  HEXAGHOST: "六火亡魂",
+  JAW_WORM: "大颚虫",
+  LAGAVULIN: "乐加维林",
+  LOOTER: "抢劫的",
+  MAD_GREMLIN: "火大地精",
+  MUGGER: "打劫的",
+  MYSTIC: "神秘术士",
+  NEMESIS: "天罚",
+  ORB_WALKER: "圆球行者",
+  POINTY: "尖尖",
+  RED_LOUSE: "红虱虫",
+  RED_SLAVER: "红奴隶贩子",
+  REPTOMANCER: "拜蛇术士",
+  REPULSOR: "反冲机",
+  ROMEO: "罗密欧",
+  SENTRY: "哨卫",
+  SHELLED_PARASITE: "带壳寄生怪",
+  SHIELD_GREMLIN: "持盾地精",
+  SLIME_BOSS: "史莱姆老大",
+  SNAKE_PLANT: "蛇花",
+  SNEAKY_GREMLIN: "卑鄙地精",
+  SNECKO: "异蛇",
+  SPHERIC_GUARDIAN: "圆球守护者",
+  SPIKER: "钉刺机",
+  SPIKE_SLIME_L: "尖刺史莱姆（大）",
+  SPIKE_SLIME_M: "尖刺史莱姆（中）",
+  SPIKE_SLIME_S: "尖刺史莱姆（小）",
+  SPIRE_GROWTH: "尖塔增生",
+  SPIRE_SHIELD: "高塔之盾",
+  SPIRE_SPEAR: "高塔之矛",
+  TASKMASTER: "工头",
+  THE_CHAMP: "第一勇士",
+  THE_COLLECTOR: "收藏家",
+  THE_GUARDIAN: "守护者",
+  THE_MAW: "巨口",
+  TIME_EATER: "时间吞噬者",
+  TORCH_HEAD: "火炬头",
+  TRANSIENT: "倏忽魔",
+  WRITHING_MASS: "扭曲团块"
+};
+var EVENT_ZH = {
+  ANCIENT_WRITING: "古代文字",
+  AUGMENTER: "强化者",
+  BIG_FISH: "大鱼",
+  BONFIRE_SPIRITS: "篝火精灵",
+  COLOSSEUM: "竞技场",
+  CURSED_TOME: "诅咒书本",
+  DEAD_ADVENTURER: "冒险者尸体",
+  DESIGNER_IN_SPIRE: "“尖端”设计师",
+  DUPLICATOR: "复制祭坛",
+  FACE_TRADER: "换脸商",
+  FALLING: "坠落",
+  FORGOTTEN_ALTAR: "被遗忘的祭坛",
+  GHOSTS: "幽灵议会",
+  GOLDEN_IDOL: "金神像",
+  GOLDEN_SHRINE: "金色神龛",
+  HYPNOTIZING_COLORED_MUSHROOMS: "催眠的彩色蘑菇",
+  KNOWING_SKULL: "全知头骨",
+  LAB: "实验室",
+  LIVING_WALL: "活墙壁",
+  MASKED_BANDITS: "蒙面强盗",
+  MATCH_AND_KEEP: "对对碰！",
+  MINDBLOOM: "心灵绽放",
+  MYSTERIOUS_SPHERE: "神秘圆球",
+  NLOTH: "恩洛斯",
+  NOTE_FOR_YOURSELF: "留给自己的讯息",
+  OLD_BEGGAR: "老乞丐",
+  OMINOUS_FORGE: "不祥熔炉",
+  PLEADING_VAGRANT: "恳求的流浪汉",
+  PURIFIER: "净化",
+  SCRAP_OOZE: "破烂软泥",
+  SECRET_PORTAL: "秘密传送门",
+  SENSORY_STONE: "感知石",
+  SHINING_LIGHT: "闪耀之光",
+  THE_CLERIC: "牧师",
+  THE_DIVINE_FOUNTAIN: "神圣喷泉",
+  THE_JOUST: "长枪决斗",
+  THE_LIBRARY: "大图书馆",
+  THE_MAUSOLEUM: "陵墓",
+  THE_MOAI_HEAD: "摩艾石像",
+  THE_NEST: "巢穴",
+  THE_SSSSSERPENT: "嘶嘶蛇",
+  THE_WOMAN_IN_BLUE: "蓝衣女子",
+  TOMB_OF_LORD_RED_MASK: "红面具大人之墓",
+  TRANSMORGRIFIER: "转化神龛",
+  UPGRADE_SHRINE: "升级神龛",
+  VAMPIRES: "吸血鬼（？）",
+  WE_MEET_AGAIN: "我们又见面了！",
+  WHEEL_OF_CHANGE: "变化大转盘",
+  WINDING_HALLS: "蜿蜒走廊",
+  WING_STATUE: "翼雕像",
+  WORLD_OF_GOOP: "黏液世界"
+};
+var CHARACTER_ZH = {
+  DEFECT: "故障机器人",
+  IRONCLAD: "铁甲战士",
+  SILENT: "静默猎手",
+  WATCHER: "观者"
+};
+var ORB_ZH = {
+  DARK: "黑暗",
+  FROST: "冰霜",
+  LIGHTNING: "闪电",
+  PLASMA: "等离子"
+};
+var STANCE_ZH = {
+  CALM: "平静",
+  DIVINITY: "神格",
+  NEUTRAL: "中性",
+  WRATH: "愤怒"
+};
+var MOVE_ZH = {
+  ACTIVATE: "激活",
+  AGONIZING_SLASH: "痛苦斩击",
+  ANGER: "愤怒",
+  ATTACK: "攻击",
+  ATTACK_DEBUFF: "攻击削弱",
+  BASH: "重击",
+  BEAM: "光束",
+  BEAR_HUG: "熊抱",
+  BELLOW: "咆哮",
+  BIG_BITE: "大咬",
+  BITE: "撕咬",
+  BLOOD_SHOTS: "血弹",
+  BOLT: "雷电",
+  BOOST: "强化",
+  BUFF: "增益",
+  BURN_STRIKE: "灼热打击",
+  CAW: "鸦鸣",
+  CHARGING: "蓄能",
+  CHARGING_UP: "蓄能",
+  CHOMP: "啃咬",
+  CIRCLE_OF_POWER: "力量之环",
+  CLAW: "爪击",
+  CONSTRICT: "缠绕",
+  CORROSIVE_SPIT: "腐蚀喷吐",
+  COUNT: "倒数",
+  CROSS_SLASH: "十字斩",
+  CUT: "切割",
+  DARK_ECHO: "黑暗回音",
+  DARK_STRIKE: "黑暗打击",
+  DEBILITATE: "削弱",
+  DEBUFF: "减益",
+  DEFEND: "防御",
+  DEFENSIVE_MODE: "防御模式",
+  DEFENSIVE_STANCE: "防御态势",
+  DIVIDER: "分割",
+  DOUBLE_STRIKE: "双重打击",
+  DRAIN: "汲取",
+  DROOL: "垂涎",
+  ECHO: "回音",
+  ENCOURAGE: "鼓舞",
+  ENFEEBLING_SPORES: "虚弱孢子",
+  ENTANGLE: "缠绕",
+  ESCAPE: "逃跑",
+  EXECUTE: "处决",
+  EXPLODE: "爆炸",
+  FACE_SLAP: "打脸",
+  FELL: "砍倒",
+  FIERCE_BASH: "猛烈痛击",
+  FIREBALL: "火球",
+  FLAIL: "乱打",
+  FLAME_TACKLE: "火焰冲撞",
+  FLY: "飞翔",
+  FORTIFY: "加固",
+  FURY: "狂怒",
+  GLARE: "瞪视",
+  GLOAT: "得意",
+  GOOP_SPRAY: "黏液喷射",
+  GROW: "生长",
+  HARDEN: "硬化",
+  HASTE: "加速",
+  HEADBUTT: "头槌",
+  HEAD_SLAM: "头砸",
+  HEAL: "治疗",
+  HEAVY_SLASH: "重斩",
+  HEX: "咒术",
+  HYPER_BEAM: "超能光束",
+  IMPLANT: "植入",
+  INCANTATION: "念咒",
+  INFERNO: "地狱火",
+  INFLAME: "火上浇油",
+  IT_IS_TIME: "时间到了",
+  LASER: "激光",
+  LICK: "舔舐",
+  LUNGE: "突刺",
+  MAUL: "猛咬",
+  MEGA_DEBUFF: "强力减益",
+  MOCK: "嘲讽",
+  MUG: "打劫",
+  MULTI_STAB: "多重刺击",
+  MULTI_STRIKE: "多重打击",
+  NIP: "轻咬",
+  NOM: "吞噬",
+  PECK: "啄击",
+  PERPLEXING_GLARE: "困惑瞪视",
+  PIERCER: "穿刺",
+  POKE: "戳刺",
+  PREPARING: "准备",
+  PROTECT: "保护",
+  PUNCTURE: "刺伤",
+  QUICK_TACKLE: "迅捷冲撞",
+  RAKE: "耙伤",
+  RALLY: "集合",
+  REBIRTH: "重生",
+  REGROW: "生命链接",
+  REINCARNATE: "转生",
+  REPULSE: "击退",
+  REVERBERATE: "回荡",
+  RIPPLE: "波纹",
+  ROAR: "咆哮",
+  ROLL_ATTACK: "滚动攻击",
+  RUSH: "蛮牛冲撞",
+  SCOURING_WHIP: "灼烧鞭笞",
+  SCRAPE: "刮伤",
+  SCRATCH: "爪挠",
+  SCYTHE: "镰刀",
+  SEAR: "灼烧",
+  SHIELD_BASH: "盾击",
+  SINGLE_STAB: "单刺",
+  SIPHON_SOUL: "灵魂吸取",
+  SKEWER: "贯穿",
+  SKULL_BASH: "颅骨重击",
+  SLAM: "猛撞",
+  SLASH: "斩击",
+  SLEEP: "沉睡",
+  SLUDGE: "污泥",
+  SMASH: "粉碎",
+  SMOKE_BOMB: "烟雾弹",
+  SNAKE_STRIKE: "蛇击",
+  SOUL_STRIKE: "灵魂攻击",
+  SPAWN: "召唤",
+  SPAWN_ORBS: "生成充能球",
+  SPIKE: "尖刺",
+  SPIT_WEB: "吐网",
+  SPLIT: "分裂",
+  SQUARE_OF_PROTECTION: "保护方阵",
+  STAB: "刺击",
+  STASIS: "停滞",
+  STRONG_STRIKE: "强力打击",
+  STUNNED: "眩晕",
+  SUCK: "吸取",
+  SUMMON: "召唤",
+  SUPPORT_BEAM: "支援光束",
+  SWOOP: "俯冲",
+  TACKLE: "冲撞",
+  TAIL_WHIP: "扫尾",
+  TAUNT: "嘲讽",
+  THRASH: "抽打",
+  TWIN_SLAM: "双斩",
+  ULTIMATE_BLAST: "终极大爆炸",
+  VENT_STEAM: "蒸汽喷射",
+  WHIRLWIND: "旋风",
+  WITHER: "枯萎",
+  ZAP: "电击"
+};
+
 // src/cli/text/zh-data.ts
 var SENTENCES = {
   "$Block is not removed at the beginning of your next X turns.": "$格挡在接下来 X 回合的回合开始时不会被清除。",
@@ -46221,17 +39250,17 @@ function zhResolveMarkup(text, upgraded) {
   s = s.split(`
 `).map((line) => zhLine(line)).join(`
 `);
-  s = s.replace(/\[\[([^[\]]*)\]\]/g, (_m, inner2) => {
-    const parts = inner2.split("|");
-    const shown = parts.length > 1 ? parts[parts.length - 1] ?? inner2 : inner2;
+  s = s.replace(/\[\[([^[\]]*)\]\]/g, (_m, inner) => {
+    const parts = inner.split("|");
+    const shown = parts.length > 1 ? parts[parts.length - 1] ?? inner : inner;
     return LABEL_ZH[shown] ?? CARD_ZH[toId(shown)] ?? shown;
   });
   s = pickUpgrade(s, upgraded);
   s = s.split(`
 `).map((line) => zhLine(line)).join(`
 `);
-  s = s.replace(/\{\{([^{}]*)\}\}/g, (_m, inner2) => {
-    const parts = inner2.split("|");
+  s = s.replace(/\{\{([^{}]*)\}\}/g, (_m, inner) => {
+    const parts = inner.split("|");
     for (const c of parts) {
       const typed = TYPE_ZH[c];
       if (typed)
@@ -46243,7 +39272,7 @@ function zhResolveMarkup(text, upgraded) {
       if (hit)
         return hit;
     }
-    return parts[parts.length - 1] ?? inner2;
+    return parts[parts.length - 1] ?? inner;
   });
   s = s.replace(/\$([A-Za-z-]+)/g, (whole, name) => KEYWORD_ZH[name] ?? POWER_ZH[toId(name)] ?? name);
   for (const name of KEYWORD_NAMES) {
@@ -46491,6 +39520,7222 @@ function cardGlossary(defId, upgrades) {
   if (raw === undefined)
     return [];
   return glossary([pickUpgrade(raw, upgrades > 0)]);
+}
+
+// src/cli/text/runlogic.ts
+function bumpSeed(seed) {
+  const m = /^(.*)-(\d+)$/.exec(seed);
+  if (m)
+    return `${m[1]}-${Number.parseInt(m[2], 10) + 1}`;
+  return `${seed}-2`;
+}
+function seedLabel(g) {
+  return typeof g.seedInput === "string" && g.seedInput.length > 0 ? g.seedInput : g.seed;
+}
+function wordSeed(names, now, roll) {
+  const day = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  const pool = names.filter((n) => /^[A-Za-z][A-Za-z' ]*$/.test(n) && n.length >= 3 && n.length <= 16);
+  const pick = pool.length > 0 ? pool[Math.floor(roll() * pool.length)] : "SPIRE";
+  return `${pick.trim().replace(/\s+/g, "_")}_${day}`;
+}
+function validateSavedRun(parsed) {
+  if (typeof parsed !== "object" || parsed === null)
+    return null;
+  const s = parsed;
+  if (s.version !== 1 || typeof s.seed !== "string" || !s.rng)
+    return null;
+  const run = s.run;
+  if (!run || typeof run !== "object")
+    return null;
+  if (!Array.isArray(run.deck) || !Array.isArray(run.potions))
+    return null;
+  if (!run.room || typeof run.room.kind !== "string")
+    return null;
+  if (typeof run.hp !== "number" || typeof run.floor !== "number")
+    return null;
+  return s;
+}
+var CHARACTER_IDS = ["IRONCLAD", "SILENT", "DEFECT", "WATCHER"];
+function isCharacterId(v) {
+  return typeof v === "string" && CHARACTER_IDS.includes(v);
+}
+var CHARACTER_COLORS = {
+  IRONCLAD: "#c25454",
+  SILENT: "#6fce87",
+  DEFECT: "#5f9ad0",
+  WATCHER: "#b98ad6"
+};
+var MAP_NODE_ACCENTS = {
+  M: "#e88a8a",
+  E: "#e06a7a",
+  $: "#5f9ad0",
+  R: "#6fce87",
+  T: "#ffe9a0",
+  "?": "#b98ad6",
+  B: "#e06a7a"
+};
+var CARD_TYPE_ACCENTS = {
+  attack: "#c25454",
+  skill: "#6fce87",
+  power: "#5f9ad0",
+  status: "#8f9aad",
+  curse: "#9a7ab8"
+};
+function characterSummary(bundle, id) {
+  const def = bundle.characters.get(id);
+  if (!def)
+    return { id, name: CHARACTER_ZH[id] ?? titleCase(id), maxHp: 0, relic: "?" };
+  return { id, name: CHARACTER_ZH[id] ?? def.name, maxHp: def.maxHp, relic: relicName(bundle, def.startingRelic) };
+}
+var MAX_ASCENSION = 20;
+function clampAscension(v) {
+  const n = typeof v === "string" ? Number.parseInt(v, 10) : typeof v === "number" ? v : 0;
+  if (!Number.isFinite(n))
+    return 0;
+  return Math.max(0, Math.min(MAX_ASCENSION, Math.trunc(n)));
+}
+var ASCENSION_LABELS = [
+  "标准攀登",
+  "精英敌人出现得更频繁",
+  "普通敌人造成更多伤害",
+  "精英敌人造成更多伤害",
+  "首领造成更多伤害",
+  "首领战后恢复更少",
+  "开局时处于受伤状态",
+  "普通敌人拥有更多生命",
+  "精英敌人拥有更多生命",
+  "首领拥有更多生命",
+  "开局时获得进阶之灾",
+  "开局时少一个药水栏位",
+  "升级后的卡牌出现得更少",
+  "首领掉落更少金币",
+  "最大生命值降低",
+  "不利的事件概率",
+  "商店价格更高",
+  "普通敌人的招式更致命",
+  "精英敌人的招式更致命",
+  "首领的招式更致命",
+  "在第三幕末尾面对两个首领"
+];
+function ascensionLabel(level) {
+  return ASCENSION_LABELS[clampAscension(level)];
+}
+function titleCase(id) {
+  return id.toLowerCase().split("_").map((w) => w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+}
+function cardName2(bundle, id, upgrades = 0) {
+  return (CARD_ZH[id] ?? bundle.cards.get(id)?.name ?? titleCase(id)) + (upgrades > 0 ? "+" : "");
+}
+function moveName(tail) {
+  return MOVE_ZH[tail] ?? titleCase(tail);
+}
+function relicName(bundle, id) {
+  return RELIC_ZH[id] ?? bundle.relics.get(id)?.name ?? titleCase(id);
+}
+function potionName(bundle, id) {
+  return POTION_ZH[id] ?? bundle.potions.get(id)?.name ?? titleCase(id);
+}
+function powerName(bundle, id) {
+  return POWER_ZH[id] ?? bundle.powers.get(id)?.name ?? titleCase(id);
+}
+function monsterName(bundle, id) {
+  return MONSTER_ZH[id] ?? bundle.monsters.get(id)?.name ?? titleCase(id);
+}
+function characterName(bundle, id) {
+  return CHARACTER_ZH[id] ?? bundle.characters.get(id)?.name ?? titleCase(id);
+}
+function eventTitle(bundle, eventId) {
+  if (eventId === null)
+    return "空荡的走廊";
+  const direct = EVENT_ZH[eventId];
+  if (direct)
+    return direct;
+  const normalized = eventId.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+  return EVENT_ZH[normalized] ?? bundle.events.get(eventId)?.name ?? titleCase(eventId);
+}
+function masterCardCost(def, upgrades) {
+  if (upgrades > 0 && def.upgradeValues.cost !== undefined)
+    return def.upgradeValues.cost;
+  return def.cost;
+}
+function costText(cost) {
+  if (cost === -1)
+    return "X";
+  if (cost === -2)
+    return "-";
+  return String(cost);
+}
+function canSmithMaster(bundle, mc) {
+  const def = bundle.cards.get(mc.defId);
+  if (!def)
+    return false;
+  if (def.type === "curse" || def.type === "status")
+    return false;
+  return mc.upgrades === 0 || def.keywords.includes("multiUpgrade");
+}
+function smithableDeckIndices(run, bundle) {
+  return run.deck.map((_, i) => i).filter((i) => canSmithMaster(bundle, run.deck[i]));
+}
+var NEOW_BONUS_TEXT = {
+  THREE_CARDS: "从三张卡牌中选择一张",
+  ONE_RANDOM_RARE_CARD: "获得一张随机稀有卡牌",
+  REMOVE_CARD: "从牌组中移除一张卡牌",
+  UPGRADE_CARD: "升级一张卡牌",
+  TRANSFORM_CARD: "转换一张卡牌",
+  RANDOM_COLORLESS: "从三张无色卡牌中选择一张",
+  THREE_SMALL_POTIONS: "获得三瓶随机药水",
+  RANDOM_COMMON_RELIC: "获得一个随机普通遗物",
+  TEN_PERCENT_HP_BONUS: "获得 10% 最大生命",
+  THREE_ENEMY_KILL: "涅奥的哀叹：前三场战斗开始时敌人只有 1 点生命",
+  HUNDRED_GOLD: "获得 100 金币",
+  RANDOM_COLORLESS_2: "从三张稀有无色卡牌中选择一张",
+  REMOVE_TWO: "从牌组中移除两张卡牌",
+  ONE_RARE_RELIC: "获得一个随机稀有遗物",
+  THREE_RARE_CARDS: "从三张稀有卡牌中选择一张",
+  TWO_FIFTY_GOLD: "获得 250 金币",
+  TRANSFORM_TWO_CARDS: "转换两张卡牌",
+  TWENTY_PERCENT_HP_BONUS: "获得 20% 最大生命",
+  BOSS_RELIC: "用你的初始遗物换取一个随机首领遗物"
+};
+var NEOW_DRAWBACK_TEXT = {
+  NONE: "",
+  TEN_PERCENT_HP_LOSS: "失去 10% 最大生命",
+  NO_GOLD: "失去所有金币",
+  CURSE: "获得一个诅咒",
+  PERCENT_DAMAGE: "受到伤害（当前生命的 30%）",
+  LOSE_STARTER_RELIC: "失去你的初始遗物"
+};
+function neowBonusText(bonus) {
+  return NEOW_BONUS_TEXT[bonus] ?? titleCase(bonus);
+}
+function neowDrawbackText(drawback) {
+  return NEOW_DRAWBACK_TEXT[drawback] ?? titleCase(drawback);
+}
+var BOSS_DOOR_Y = MAP_HEIGHT;
+function legalMapPicks(run) {
+  const map = run.map;
+  if (!map)
+    return [];
+  if (run.position === null) {
+    const out = [];
+    map.rows[0]?.forEach((node2, x) => {
+      if (node2 && node2.edges.length > 0)
+        out.push({ x, y: 0 });
+    });
+    return out;
+  }
+  const [px, py] = run.position;
+  if (py >= MAP_HEIGHT - 1)
+    return [{ x: 3, y: BOSS_DOOR_Y }];
+  const node = map.rows[py]?.[px];
+  const picks = (node?.edges ?? []).map((ex) => ({ x: ex, y: py + 1 }));
+  const boots = run.relics.find((r) => r.defId === "WING_BOOTS");
+  if (boots && boots.counter > 0) {
+    for (let y = py + 2;y < MAP_HEIGHT; y++) {
+      if (map.rows[y]?.[px])
+        picks.push({ x: px, y });
+    }
+  }
+  return picks;
+}
+var MAP_GLYPHS = {
+  monster: "M",
+  elite: "E",
+  shop: "$",
+  rest: "R",
+  treasure: "T",
+  unknown: "?",
+  event: "?",
+  boss: "B",
+  neow: "N"
+};
+function mapGlyph(kind) {
+  return MAP_GLYPHS[kind] ?? "?";
+}
+function readonlyEventCtx(state, bundle) {
+  const registry = RngRegistry.fromState(state.rng);
+  return {
+    run: state.run,
+    combat: state.combat,
+    queue: new ActionQueue,
+    bundle,
+    rt: { pending: null, currentItem: null, combatOver: null },
+    rng: (st) => registry.get(st),
+    asc: state.run.ascension,
+    emit: () => {},
+    requestChoice: () => {}
+  };
+}
+function buildEventView(state, bundle) {
+  if (state.run.room?.kind !== "event")
+    return null;
+  const ctx = readonlyEventCtx(state, bundle);
+  const screen = buildEventScreen(ctx);
+  if (!screen)
+    return null;
+  let matchKeep;
+  if (screen.matchKeep) {
+    const mk = screen.matchKeep;
+    let reward = null;
+    if (mk.reward) {
+      const def = bundle.cards.get(mk.reward.defId);
+      reward = {
+        defId: mk.reward.defId,
+        upgrades: mk.reward.upgrades,
+        name: cardName2(bundle, mk.reward.defId, mk.reward.upgrades),
+        cost: def ? costText(masterCardCost(def, mk.reward.upgrades)) : "?",
+        type: def?.type ?? "",
+        rules: cardRulesText(mk.reward.defId, mk.reward.upgrades).split(`
+`).filter((line) => line.trim().length > 0)
+      };
+    }
+    matchKeep = {
+      phase: mk.phase,
+      defaultFocus: mk.defaultFocus,
+      remaining: mk.remaining,
+      promptI: 12,
+      reward
+    };
+  }
+  return {
+    summary: screen.summary,
+    options: screen.options.map((o) => ({ label: o.label, enabled: o.enabled(ctx) })),
+    ...matchKeep ? { matchKeep } : {}
+  };
+}
+var STANCE_COLORS = {
+  CALM: "#7db8f0",
+  WRATH: "#e06a7a",
+  DIVINITY: "#ffd75e"
+};
+function stanceColor(id) {
+  return STANCE_COLORS[id] ?? "#d9a0ff";
+}
+function playerFocus(powers) {
+  return powers.find((p) => p.id === "FOCUS")?.amount ?? 0;
+}
+function orbDisplayValue(bundle, orb, focus) {
+  if (orb.id === "DARK")
+    return orb.amount;
+  const def = bundle.orbs.get(orb.id);
+  if (!def)
+    return null;
+  if (!def.usesFocus)
+    return def.passiveBase;
+  return Math.max(0, def.passiveBase + focus);
+}
+function orbName(bundle, id) {
+  return ORB_ZH[id] ?? bundle.orbs.get(id)?.name ?? titleCase(id);
+}
+function stanceName(bundle, id) {
+  return STANCE_ZH[id] ?? bundle.stances?.get(id)?.name ?? titleCase(id);
+}
+function restHealPreview(run) {
+  return Math.min(run.maxHp - run.hp, restHealAmount(run.maxHp));
+}
+function canRecall(run, used) {
+  return !used && !run.keys.ruby;
+}
+function rewardLabel(e, bundle) {
+  switch (e.kind) {
+    case "gold":
+      return `${e.amount} 金币`;
+    case "potion":
+      return potionName(bundle, e.id);
+    case "relic":
+      return relicName(bundle, e.id);
+    case "emeraldKey":
+      return "绿宝石钥匙";
+    case "card":
+      return cardName2(bundle, e.id, e.upgraded ? 1 : 0);
+    case "bossRelic":
+      return relicName(bundle, e.id);
+  }
+}
+function rewardBlocked(e, run) {
+  if (e.taken)
+    return "已领取";
+  if (e.kind === "potion" && !run.potions.includes(null))
+    return "药水栏已满";
+  return null;
+}
+function rewardAdvisory(e, run) {
+  if (e.kind === "gold" && run.relics.some((r) => r.defId === "ECTOPLASM"))
+    return "无法获得金币 - 灵质";
+  return null;
+}
+function rewardRows(entries) {
+  const rows = [];
+  const groups = new Map;
+  entries.forEach((entry, idx) => {
+    if (entry.kind === "card" || entry.kind === "bossRelic") {
+      let g = groups.get(entry.group);
+      if (!g) {
+        g = { type: "group", kind: entry.kind, items: [] };
+        groups.set(entry.group, g);
+        rows.push(g);
+      }
+      g.items.push({ idx, entry });
+    } else {
+      rows.push({ type: "single", idx, entry });
+    }
+  });
+  return rows;
+}
+var CHEST_TITLES = {
+  small: "小宝箱",
+  medium: "中宝箱",
+  large: "大宝箱"
+};
+function chestTitle(size) {
+  return CHEST_TITLES[size] ?? `${titleCase(size)} Chest`;
+}
+function chestLootSummary(before, after, bundle) {
+  const parts = [];
+  const gold = after.run.gold - before.run.gold;
+  if (gold > 0)
+    parts.push(`${gold} 金币`);
+  for (const r of after.run.relics.slice(before.run.relics.length)) {
+    parts.push(relicName(bundle, r.defId));
+  }
+  if (!before.run.keys.sapphire && after.run.keys.sapphire)
+    parts.push("蓝宝石钥匙");
+  if (parts.length === 0)
+    return "宝箱是空的。";
+  return `获得：${parts.join("、")}`;
+}
+function gameOverTitle(victory, act) {
+  if (!victory)
+    return "败北";
+  return act >= 4 ? "心脏陨落" : "胜利";
+}
+function gameOverSubtitle(victory, act) {
+  if (!victory)
+    return "尖塔会留下它夺走的一切。";
+  return act >= 4 ? "腐化之心静止不动。攀登结束了。" : "你穿过大门，把尖塔抛在身后。";
+}
+function describeChoiceReason(reason) {
+  switch (reason) {
+    case "neow:remove":
+      return "选择要移除的卡牌";
+    case "neow:upgrade":
+      return "选择要升级的卡牌";
+    case "neow:transform":
+      return "选择要转换的卡牌";
+    case "relic:remove":
+      return "选择要移除的卡牌";
+    case "relic:transform":
+      return "选择要转换的卡牌，然后升级";
+    case "relic:duplicate":
+      return "选择要复制的卡牌";
+    case "rest:toke":
+      return "选择要移除的卡牌";
+    case "relic:bottle:attack":
+      return "选择一张攻击牌";
+    case "relic:bottle:skill":
+      return "选择一张技能牌";
+    case "relic:bottle:power":
+      return "选择一张能力牌";
+    case "nilrys":
+      return "选择一张牌洗入抽牌堆";
+    case "Discovery: choose a card to add to your hand":
+      return "发现：选择一张牌加入手牌";
+    case "Foreign Influence: choose an Attack to add to your hand":
+      return "外来影响：选择一张攻击牌加入手牌";
+    case "Wish: choose one":
+      return "许愿：选择一项";
+    default:
+      if (/^(?:relic|rest|neow):/.test(reason))
+        return "选择一张牌";
+      return reason;
+  }
+}
+
+// src/cli/render/bigfont.ts
+var GLYPHS = {
+  A: [" ### ", "#   #", "#####", "#   #", "#   #"],
+  C: [" ####", "#    ", "#    ", "#    ", " ####"],
+  D: ["#### ", "#   #", "#   #", "#   #", "#### "],
+  E: ["#####", "#    ", "#### ", "#    ", "#####"],
+  F: ["#####", "#    ", "#### ", "#    ", "#    "],
+  H: ["#   #", "#   #", "#####", "#   #", "#   #"],
+  I: ["#####", "  #  ", "  #  ", "  #  ", "#####"],
+  L: ["#    ", "#    ", "#    ", "#    ", "#####"],
+  N: ["#   #", "##  #", "# # #", "#  ##", "#   #"],
+  O: [" ### ", "#   #", "#   #", "#   #", " ### "],
+  R: ["#### ", "#   #", "#### ", "#  # ", "#   #"],
+  S: [" ####", "#    ", " ### ", "    #", "#### "],
+  T: ["#####", "  #  ", "  #  ", "  #  ", "  #  "],
+  U: ["#   #", "#   #", "#   #", "#   #", " ### "],
+  V: ["#   #", "#   #", "#   #", " # # ", "  #  "],
+  W: ["#   #", "#   #", "# # #", "# # #", " # # "],
+  Y: ["#   #", " # # ", "  #  ", "  #  ", "  #  "],
+  " ": ["     ", "     ", "     ", "     ", "     "]
+};
+var BIG_ROWS = 5;
+function bigWordWidth(word) {
+  return word.length === 0 ? 0 : 6 * word.length - 1;
+}
+function canBigWord(word) {
+  return word.length > 0 && [...word.toUpperCase()].every((ch) => GLYPHS[ch] !== undefined);
+}
+function bigWord(word) {
+  const up = word.toUpperCase();
+  if (!canBigWord(up))
+    return null;
+  const rows = [];
+  for (let r = 0;r < BIG_ROWS; r++) {
+    rows.push([...up].map((ch) => GLYPHS[ch][r]).join(" "));
+  }
+  return rows;
+}
+
+// src/cli/render/heroPortraits.ts
+var HERO_PORTRAIT_ROWS = {
+  IRONCLAD: [
+    [
+      "       ++",
+      "      *#**",
+      "     ####",
+      "     *   *#"
+    ],
+    [
+      "         -==",
+      "+++    ++*#+*",
+      "        ##%##",
+      "       ###%##",
+      "       *#   **",
+      "       #     #%"
+    ],
+    [
+      "             -==",
+      "            +**++",
+      "++++++++++++*##**",
+      "            ##%#*",
+      "           ######",
+      "         +*#%  %##",
+      "          *      **#",
+      "         ##       #%"
+    ],
+    [
+      "                 --==",
+      "                 ===+=",
+      "               ==*%##==",
+      "++++++++++++++*+*####**#",
+      "                ##%%%#*",
+      "               #######",
+      "              ###%%%####",
+      "             **#%   %%%#*",
+      "             +**       +**",
+      "             **          *#",
+      "                        %#%"
+    ],
+    [
+      "                      --===",
+      "                      -=====",
+      "                    =+*****=",
+      "==                 +++*%%#*+=+",
+      "++++++++++++++++++*++*#####**#",
+      "                    *##%%%%#**",
+      "                    ########",
+      "                   ##########",
+      "                 #####%%%%####",
+      "                +*##%     %%###",
+      "                 ++*        #++*",
+      "                 **            **#",
+      "               @###@@@@@@@@@@@@#*#"
+    ],
+    [
+      "                           --===",
+      "                           -=====",
+      "                          +===+++",
+      "                        ==+#####+==",
+      "===========          ++++++#%%#*++++",
+      " ***++++***+++++++++++*++*#######**#",
+      "                        *###%%%%%#**",
+      "                        *##%%%%## #",
+      "                        ##########",
+      "                      ######%%#####",
+      "                     #####%%%%%%#####",
+      "                    +*##%%      %%##%*",
+      "                    +++*#         %*++*",
+      "                     **             ***#",
+      "                    **#               #*#",
+      "                   %#%%@@@@@@@ @   @@@###@@"
+    ],
+    [
+      "                                    -=++=",
+      "                                   :--=====",
+      "                                   -=======",
+      "                                  ++===+++",
+      "                               ===+*%#%*%#===+",
+      "+=                             =+++*%%###*+===+",
+      "+++++++++++++++++++++++++++++++++**####********",
+      "                               **##%%##%%%#**#%",
+      "                                #####%%%%%%#***",
+      "                                *##%%%%%%%# #*",
+      "                               *###########%",
+      "                              %##############",
+      "                             #######%%%%######",
+      "                           %######%%%%%%%######",
+      "                          *#####%%      %%%#####",
+      "                          ++***#%          %%%##*+",
+      "                          ++++*              *+++*#",
+      "                           *+*                 ****#",
+      "                           **#                    **##",
+      "                        @#**##@@@@@@@@@@@@@@@@@@@%#*#%",
+      "                           @@@@@@@@@@          @@###%@"
+    ],
+    [
+      "                                                   ***",
+      "                                               =-======+",
+      "                                              +:====+++==",
+      "                                              --++++++++++",
+      "                                              =--=*++++++",
+      "                                             *#%+==++##*",
+      "                                          +=+++*%#%%#%%#++++*",
+      " #                                      *+++++**%%%%%%#*+++++*#",
+      "*==+*                               %** *+++**#%@%%#%%##*++++**",
+      "**+++++=======++++++++++++++++++++++++***++***#######***#*****#",
+      "  %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%###***#%%%@%%##%%%%#*###%%",
+      "                                         %**##%%%%%%%%%%%##*#%@",
+      "                                             %#%%%%%%%@%@%##**#",
+      "                                           @#%%%%%%%%%%@@%%###",
+      "                                         #####%%%%%%%%%%#%",
+      "                                         ###%%%%##*####%%%",
+      "                                        %%%#####%%%%%%%%##%@",
+      "                                       @%######%%%%%%%#####%%",
+      "                                      %#%####%%%%%%%%%%%%###%%",
+      "                                    %%######%%%%%%%%%%%%%%###%%",
+      "                                    %#####%%%%@     @%%%%%%%%%#%",
+      "                                  +*#%###%%%%          %%%%%%%%%",
+      "                                  #+++***%%%             @%%%%%#**",
+      "                                   *+++**##                @#++++*#",
+      "                                    ****#                   **+**###",
+      "                                    #**#                       %***##%",
+      "                                    %**%                         %#*###",
+      "                               @@@%##*##@@@@@@@@@@@@@@@@@@@@@@@@@@@###%@@",
+      "          @@@@@@@@@@@@@@@@@@@@@@@%###%%@@@@@@@@@@@@@@@@@@@@@@@@@@@%###%@@@@@@@@",
+      "                               @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%%#%%@@@@@@@@@",
+      "                                    @@@@@@@@@@@@@@            @@@@@@@@@@@"
+    ]
+  ],
+  SILENT: [
+    [
+      "     ==-",
+      "     =+*-",
+      "    ==+++",
+      "    +++++",
+      " **++++++++"
+    ],
+    [
+      "       ===-",
+      "        +=-:",
+      "      ==+**=",
+      "      ==++++",
+      "     ++++++*",
+      "    ++++++++++",
+      " *****+*******="
+    ],
+    [
+      "          =+*=",
+      "           +--::",
+      "         ==++*=-",
+      "         ==+***+",
+      "       ++==+++=+",
+      "        ==+++++*",
+      "       +=++++++++",
+      "     +=++++++++++++",
+      "  **++**+++++++++++*",
+      " ##*******####*####=*"
+    ],
+    [
+      "               **+",
+      "           +--==---::",
+      "               =+--=:-",
+      "             ==++**+-:",
+      "            ===++**#+=+",
+      "            ===++*+++*",
+      "          ++==+++++=++",
+      "           ===*++++++",
+      "          ++++++++++**",
+      "         ==+++++++++++++",
+      "      *+++++++++++++++++++",
+      "    *+++***++++++++++*++++*",
+      " #*********++*************==",
+      "       %%%%%#%%%%%%"
+    ],
+    [
+      "                   ***+",
+      "                -==--==--",
+      "             *+=   ++--::::",
+      "                   =++-=+::-",
+      "                ===+*+**+--:",
+      "               ====+++**#*==*",
+      "               =====+****++",
+      "           ++  ===++++++==++",
+      "             ++===+++*++=+++",
+      "              ===+**++++++*",
+      "             +=++*+++++++**",
+      "            ===++++++++++*+++",
+      "           ===+++++++++++++++++",
+      "       #*++++*+++++++++++++++++++",
+      "     *++++***++++++++++++++++++++*",
+      " #************++++****+++***+++*+==",
+      "    %###*********##########%%%   ++*"
+    ],
+    [
+      "                      #***+",
+      "                    ----- *+=",
+      "               **+=-=*+==--::::-",
+      "                       ++=-:-::::",
+      "                       =+*===*-::=",
+      "                   ====+*++*#+=-:-",
+      "                  +====++++###*+-=*",
+      "                  =-====+*****++*",
+      "             +    =====+=+**++=+*",
+      "              =++ +===+++++++===+",
+      "                =+===+++*+*++=+++",
+      "                 ====+**++++++++*",
+      "                +=+=+**+++++++***",
+      "                ++++++++++++++****",
+      "              +===++++++++++++++++++",
+      "             +==++++++++++++++++++++++",
+      "        %#*+=++*+++++++++++++++++++++++*",
+      "       *++++****+++++++++++++++++*++++++#",
+      " #**************++++++++++++++****++++++++",
+      "  %##*************++***##*********###%%*===%",
+      "              @@@@%#%@@@@%%%%"
+    ],
+    [
+      "                            #****++",
+      "                                ***+=",
+      "                         ---=-----*=----",
+      "                    +**+-=   *+==:::::::::",
+      "                               +*=--:::-:::",
+      "                              ==++--=+*=:::-",
+      "                            +==+#****+==--:-",
+      "                         =====+**=+*#**+--:-=",
+      "                        ===+==+++++*####*+-=+",
+      "                        =--====+*****+#*++*",
+      "                        =======++*****+=++*",
+      "                 ++    +======+++*+++====++",
+      "                   +++  ====+++++++++======+",
+      "                     =++====+++*+**++===++=+",
+      "                      ===++=+++*++++++++++*",
+      "                      =====+***+++++++++***",
+      "                     +=++=+**+++++++++++***",
+      "                     +++=+*++++++++++++*****",
+      "                   =====++++++++++++++++++++++",
+      "                  +===++++++++++++++++++++++++++",
+      "                 ===++*+++++++++++++++++++++++++++",
+      "           %#**+=+++**+++++++++++++++++++++++++++++*",
+      "          *+++++++***+++++++++++++++++++++++++++++++*",
+      "     ##***+++********+++++++++++++++++++*****+++++++*",
+      "  #*******************++++**++*****+++++****+++++**+===",
+      "   %%##****************+++***###************####%%@*=--=#",
+      "            @@%%%%%%%%%%#*%%%%%%%%%%%%@@"
+    ],
+    [
+      "                                      ####***",
+      "                                        ******+++",
+      "                                    ------    **+==",
+      "                                 ----==---:--=++------",
+      "                          ++***+==++   #++=--:::::::-::-=",
+      "                                           *=::-:::::-:::=",
+      "                                         +++++=-:---::::::=",
+      "                                        =-=+++---=+**-::::-",
+      "                                       ===*  **+*+==+=-:::-",
+      "                                  +==++++=**+++***#++=---::=",
+      "                                 +=======+**+==+*#**#*-=-:=-+",
+      "                                 ===++++=++*++**######* +-=+*",
+      "                                 =---====+*+*+****+*##++*  =*",
+      "                                 =-========+*******#+++++*",
+      "                      +         +=========+=+****++*+=+++*",
+      "                       +++      ========+++=+*++++=====++*",
+      "                         =++    +======+++=++*+++++======++",
+      "                           =+++ +=====+++++*+*++++======+=+",
+      "                             -+++=====++++**+**+++====++++*",
+      "                              =--++===+++**++++++++++++++*",
+      "                              ===--==+****+++++++++++++**#",
+      "                             +=++==++*#**+++++++++++++***#",
+      "                             +=+++=++**+++++++++++++++****",
+      "                             ++++=+**++++++++++++++++******",
+      "                            ====++**+++++++++++++++++***+++++",
+      "                         +=====++*+++++++++++++++++++++++++++==+",
+      "                        +=====+*+++++++++++++++++++++++++++++++++",
+      "                       +===+++*+++++++++++++++++++++++++++++++++++*",
+      "               #**++*+===+++**++++++++++++++++++++++++++++++++++++++*",
+      "                  %*+=+++****++++++++++++*++++++++++++++++++++++++++++",
+      "              ++++=+++++*****++++++++++++++++++++++++++++++*++++++++++*",
+      "          ***+++++***********+++++++++++++++++++++++++******+++++++++++#",
+      "   %#************************++++++++++++++++++++++++*******+++++++++++*#",
+      " @%***************************+++++**++*************+++*****+++++**##+---=+",
+      "    @@%%##*********************++++***########***********######%%@@@@#+----=%",
+      "           @@@@@@%%%#############**#%%%%%%%%######%%%@@@@@@@            @"
+    ]
+  ],
+  DEFECT: [
+    [
+      "     =::",
+      "   ---==",
+      "  ::---=-",
+      "  ::-  :::",
+      "  :      :-",
+      " #*@@@@@@@*#"
+    ],
+    [
+      "       -:::",
+      "     ::==--",
+      "   :-=---=+",
+      "  :::::---=-:",
+      "   :::   :::--",
+      "  -:       -:-",
+      "  --         =-",
+      " @@@@@@@@@@@@@@"
+    ],
+    [
+      "          -::::",
+      "         -+::-:",
+      "      :::--++==",
+      "     :=++:---=+",
+      "    :- :-:---+=-",
+      "   -=::::  =-::-::",
+      "    :::-    -::::---",
+      "   -:-          ::-",
+      "    :             -",
+      " @#++%@@@@@@@@@@@@*+*"
+    ],
+    [
+      "              :::::-:",
+      "             +-:.:-::",
+      "          --:=*=::--",
+      "        ::::---=++==",
+      "       -==++------=++",
+      "      ::= **.:----==+",
+      "     ::  -:::-----+=-::",
+      "    --=:.:::    -:::- :::",
+      "      ::::--     -::::- ---",
+      "     :::-           --::-",
+      "     ::               -::",
+      "     :-                 --",
+      "   +-:-%@@@@@@@@@@@@  @@@=--",
+      " @@@%%@@@@@@@@@@@@@@@@@@@%%%%"
+    ],
+    [
+      "                  :--:::=-",
+      "                 =:...:-:.",
+      "                =+=::::-::",
+      "            ::::-=++=---=",
+      "          :::::----=+*+===",
+      "         ==-===--------==+",
+      "        :.-=+**::-----===*",
+      "       ::-    *.:------+==-",
+      "      ::-  :::::--------==-:::",
+      "    +-- =-..:::-     ::.:-  :::",
+      "        :::::--      =-::::-   ::-",
+      "       :.:::-         ----::::-= -",
+      "      :.:-                 -:::=",
+      "      -:-                    :::",
+      "      -:=                     =--",
+      "      -:=                       --",
+      " @@@*==++%@@@@@@@@@@@@@@@@@@@@@@=+++@",
+      "   @@@@@@@@@@@@@@@@@  @@@@@@@@@@@@@@"
+    ],
+    [
+      "                      -  -:::",
+      "                     =:.:.::-:::",
+      "                    =+-::.::-:::",
+      "                  --+#+-:.:-----",
+      "              ::::::-=+++=---=",
+      "            ::::::-----=++*+===",
+      "           ===-=------------===+",
+      "          :.:=+***=:-------===*+",
+      "         :.:-   **:.:------====+",
+      "         :-     ::::---=-:-++==--",
+      "      ::::-  ::..::-----=--:-==--:::",
+      "     +-== =-:.::::-      -::.:-=  ::::",
+      "          ::::::-=        -:::::-    :::",
+      "         :.::::-:         --::::::-: - =-",
+      "       -:.::-=                ==--:::=",
+      "       -:.-                      :::::",
+      "       =::=                        -::-",
+      "        :-                           =-=",
+      "        :-                            =--",
+      "   @@+-:---%@@@@@@@@@@@@@@@@@@@@@@@@@@%----=",
+      " @@@@@%%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@#@%@%@",
+      "       @@@@@                    @@@@@@@@@@"
+    ],
+    [
+      "                                 ---:",
+      "                           =-::-::..::-::-",
+      "                            =:....::--::.-",
+      "                          =++=::.::.:-:::",
+      "                        --+ #+-..:::-=--:",
+      "                   ---::::--*+*+=::--===",
+      "                -::::::::---:-++***==-=",
+      "               ::::::----------=++*+=--=+",
+      "              +=+====---------------====+",
+      "             :.::-=+****=:---------====*+*",
+      "            -..:-+  **#*...:-------====+**",
+      "            :.:-      *=.::---------==+===",
+      "           -.-       -: .:-:--=--::=*+==--:-",
+      "         ::.:-   :-:...:=:------=-=--==  --:::-",
+      "       +:-:==-= :..:::::-   -====-::.:--=  =::::",
+      "       +==-+  -:..::::--         =::::::--     -::-",
+      "             ::::::::--=          =-::::::--     ::::-",
+      "            :..:::::-:-           :--::::::::-  :- =:=",
+      "          :::.:::-=                   ==---:::.:=+  -",
+      "         =:..:-=                           -.::::=",
+      "         +::.:+                             :::::-",
+      "         *:::-                                -:::-",
+      "          -:-=                                 ==-:+",
+      "          -.=                                    +--",
+      "          -:-                                     +---",
+      "   @@@@--::--:*@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@#--:=--",
+      "@@@@@@@%###@@@%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%+%#%@#@@",
+      "     @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"
+    ],
+    [
+      "                                             -=---",
+      "                                     =-::-+=-:....:==--=",
+      "                                     =-........:::-::..:",
+      "                                     +=::......:---:::.:",
+      "                                    =*=--:::.:::.:-::::-",
+      "                                   =+ *=-.::.::.:-=-:::-",
+      "                              -=-::=+ #*+=:..:-:--==---",
+      "                          ----:::::-:=#++**+-::--===-=",
+      "                       -::.:.:::::---:-=++****+=---=+",
+      "                     -::::::::::--:---::-=++*+##++--=+",
+      "                    -:---::::---------------=+*+--=---+",
+      "                   +=++======-------------------======+*",
+      "                   :::---==++***=--------------=====+++*",
+      "                 -...::=++*###**=.:------------=====+**+",
+      "                 ...:--+   ***#*:....----------=======**",
+      "                :..:-=       *#+..:---:---------===++===",
+      "                :.:=            ..:-:----=-:--:-+*+====--=",
+      "               ::-      -==-:..- .:-----==---:-+**   =--:::-",
+      "           -::.:::-   -:::...:::-  --:=--===--+-::-+=   =-:::::",
+      "          =:-::+ +-= -:...:::::::-    --==== -::...:--=    :::::-",
+      "          +-==-+ +- :...:::::::-=            -::::.:::--     ---::-",
+      "                   ::::::::::-+               -::::::::--=       =::-",
+      "                 =:.:::.::::--:=             -+-:::::::::--       ::::::-",
+      "                 :..::.::::--:-              =::::::::::::::-    :-  -:==",
+      "                :..:::::--=                      ===---:::::::.:-+== #=-",
+      "             :::.:..::-=+                             ====-:::.::-*   =",
+      "            +::..::-=+                                    -..:::::=",
+      "            +-::..:+                                       ::::::::=",
+      "             =::.:+                                          =:::::-",
+      "             =::::*                                           =--:::=",
+      "              :.:=                                               =-:-+",
+      "              :.-                                                 +=--",
+      "              -:-                                                   =---",
+      "             -::--+@@@@@@@@@@@@@@@@@@@@                             =--:-==",
+      "    @@@@@+:-::--:::+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@*:--.=-:=",
+      "@@@@@@@@@*%+++#%%%%#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@*=#%+#%#*@@@",
+      "  @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
+      "          @@@@@@@@@@@@                               @@@@@@@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  WATCHER: [
+    [
+      "    *+",
+      "   ++++",
+      " ***+***",
+      "    +*",
+      "    *#"
+    ],
+    [
+      "-     ++",
+      "     +++",
+      "  **+***+ *",
+      "  ** ++****",
+      "      **",
+      "      *"
+    ],
+    [
+      "-       *+*",
+      "        *+*",
+      "      ++++++",
+      "   ** +***+++ *",
+      "  **** ++******",
+      "        **+",
+      "        +*",
+      "        +*",
+      "        ##"
+    ],
+    [
+      ":          +*#",
+      "  +        *+=*",
+      "          ++***",
+      "         +++++++",
+      "        ++***++++",
+      "   ******+******++**#",
+      "   *****  +=++****#",
+      "           ***=",
+      "           ++#",
+      "           ++#",
+      "            *",
+      "           %*%"
+    ],
+    [
+      ":             +**",
+      "--=          **+=+*",
+      "              **+*",
+      "             ++++**",
+      "           +*+++*+++",
+      "           +***++++++",
+      "     *****#+***#***+++=+*#",
+      "    ******* *+++**********",
+      "    ******   +=+++**+**",
+      "              #**+",
+      "              ++##",
+      "              +=##",
+      "               +#",
+      "               +#",
+      "               *%"
+    ],
+    [
+      ":               +***",
+      "---+            *+*+**",
+      "    **           #*--*",
+      "                ++**+#",
+      "               ++=+++*+",
+      "             =+*+++*++++",
+      "             ++***+++++++",
+      "        ***  ++***#***++++-  *",
+      "     *********+**********+*++***",
+      "     ****#*    +++++********#**",
+      "      *** *#   +==++++**+",
+      "                 ##*+=",
+      "                 ++*%*",
+      "                 +=+#*",
+      "                  =*#",
+      "                  +*#",
+      "                  +*#",
+      "                  ##@"
+    ],
+    [
+      ":::                  *++**#**",
+      "=--==*               #**+:-+*",
+      "      ***              **===#",
+      "          ***        *+****##",
+      "              ***   +==+*++***",
+      "                  **+++++*+**+",
+      "                 =+***+++*++++++",
+      "                 +++***+++++++*+",
+      "                 ++*+*******++++++",
+      "        ********#*+*****##*****+++===***#",
+      "      ***********#+**++**********+#******",
+      "      ****####*     ++++++******+***##***#*",
+      "       ***** **     +===+++++#**+**         *#*",
+      "                      #*++++=                   ***",
+      "                      **###+=                      ###",
+      "                      *++*##                           ***",
+      "                       +=+##",
+      "                       +=*#*",
+      "                       *=*#",
+      "                        +##",
+      "                        +##",
+      "                    @@@#+#%%"
+    ],
+    [
+      ":::                          +++****##",
+      "-:::-=                       *+****##**",
+      " ==  =++                     #*#*-:::+*#",
+      "        ****                   #*+-==+#",
+      "            ***               *+*#*++##",
+      "                ***         +++**+*+*#",
+      "                    ***    +++=+**+=+***",
+      "                       ****++++++**++**+=",
+      "                        =+#*+++++***++++++",
+      "                       ==++***+++++++**++++",
+      "                       ++++*****+++++++++**+",
+      "                       +=+*+++******++++++++",
+      "             *******   +++*****###*****++++++=-   ***#",
+      "          ************##=+********#********++=*===**+##*",
+      "        ***************#++**+++*************++#********",
+      "        *#**+**###**       ++++++++*********+**#####*****",
+      "         ***###**#**      *++===+++++*+#***+*****        ***",
+      "          *****   **        +===++++++=# **+                 ***",
+      "                              #*++++++=                         ****",
+      "                              #####*++=                             **#*",
+      "                              *++*##%*=                                 #**",
+      "                              *+++*#%*                                      ***",
+      "                               +==+##*",
+      "                               +=+*##",
+      "                               *=+*%#",
+      "                               #++##",
+      "                                ++##",
+      "                                ++##",
+      "                           @@@@%++###",
+      "                          @@@@@#**%      @@@"
+    ]
+  ]
+};
+
+// src/cli/render/monsterPortraits.ts
+var MONSTER_PORTRAIT_ROWS = {
+  ACID_SLIME_L: [
+    [
+      "  ::::::",
+      "::::::::::-",
+      " ----::--"
+    ],
+    [
+      "    :::::::-",
+      " :::::::::::::",
+      ":::::::::::::::-=",
+      " ------:::----"
+    ],
+    [
+      "      ..::::::::",
+      "    :-::::::::::::",
+      " :::::::::::::::::::-:",
+      ":.::::::::::::::::::::-#",
+      "---:::::-:..:::::::-=*=-+",
+      "           ----=="
+    ],
+    [
+      "         .::::::::::",
+      "       ::::::::::::::-=",
+      "    :::-::-::::::::::::::-",
+      " :::::::-::::::::::::::::::::-",
+      ":..:::::::::::::::::::::::::::#",
+      "-::::::::::::.:::::::::..::=+=:-**",
+      "  ==----=====:::::::::--=+",
+      "                +==+*"
+    ],
+    [
+      "             :::::::::::::-",
+      "           ....:::::::::::.:-",
+      "        --:::-::::::::::::::::-=",
+      "     ::::--:::::::::::::::::::::::-",
+      "   :::::::--:::--:::::::::::::::::::--",
+      ":...::::::::::::::::::::::::::::::::::::-",
+      ":::::::::::::::::::::::::::::::::::::::-+#",
+      "-::::::::::::::::..::::::::::::...::-+*+:::++*",
+      "  ==----------===-:..::::::::::::-=*     *#",
+      "                   ===--::-==*#"
+    ]
+  ],
+  ACID_SLIME_M: [
+    [
+      "  :.::.::",
+      " ::::.::.:-",
+      "....:.....:=",
+      " +===---=+"
+    ],
+    [
+      "    ......::-",
+      "  --:.:-..:..:",
+      " ..:::::.::...:-",
+      ".....:::........:*",
+      " -:::::::..::--=+"
+    ],
+    [
+      "       ...:.:::::",
+      "     :...:::......:+",
+      "   :--::::::.:::....=",
+      "  ......::..::-::....:=",
+      ".......::--:...........:-",
+      ":......................:-%",
+      " ---:::::::........:-=+#",
+      "           #++++*#%"
+    ],
+    [
+      "         ....::::::::-",
+      "       :...............:+",
+      "     --::..:---:.........-",
+      "    :----:..:::..::::.....-*",
+      "  :........::...::--::......-",
+      ":........::---:..............:-=",
+      "...........:::................::=",
+      "-:.:.........................::-#",
+      "  =--::::..:::...........:--+#%",
+      "       %%%%%  #+++=+++*#%"
+    ],
+    [
+      "             :..::::::::::::-",
+      "           ...................:+",
+      "         :......::::............:+",
+      "       ---::..:-----::............-#",
+      "      ------:...:::::...::::.......:#",
+      "     :.:::::::.......:::----:.......:=",
+      "   :..........:::::....::::::.........:=",
+      " ...........:::----::...................:-+",
+      "..............::--::....................::::#",
+      ":.......................................::::#%",
+      " -:.::.........::......................::-=*%",
+      "   =--::........::................:::-+#%%",
+      "       %*+**+++***++=---------=+*#%%%%",
+      "                       %%%%%%%"
+    ]
+  ],
+  ACID_SLIME_S: [
+    [
+      "  ::....:",
+      "..::::...::",
+      "::::-:::--="
+    ],
+    [
+      "    ........=",
+      "  .::-::.....-+",
+      "....::::......::=",
+      ":::...:......:-=+",
+      "   #**#*++++*%"
+    ],
+    [
+      "       ......:..:",
+      "     ..::.........:*",
+      "   ..:---:::.......:=",
+      "......:::::..........::=",
+      "....................::::#",
+      " =--:::::::::::::::--+*#%",
+      "      %%%%%######%%%"
+    ],
+    [
+      "          ...::::::.:-",
+      "       ................-*",
+      "     :.:::-:::...........=%",
+      "   :...----:::::..........:=",
+      " .......::::::.............::-+",
+      "...........................::..=%",
+      " :.........:.:...........::::-=#%",
+      "  *+==---------:::::::--==+*%%%",
+      "          %%  %%%%%%%%%%%"
+    ],
+    [
+      "              ...::::::::::-",
+      "           ...................:+",
+      "        :....:::................:+",
+      "       :..::---:::::..............-#",
+      "     :...:-----:::::::.............:=#",
+      "   ::....::----::::::...............::=*",
+      " ............:::.....................::::-#",
+      "....................................::::.:-%%",
+      ":..............:...................:::::::*%%",
+      "  =-::.........:::::::..:::::::.:::::=+##%%%",
+      "    %%#*++++==++++==----------==+###%%%%",
+      "             %%%   %%%%%%%%%%%%%%%"
+    ]
+  ],
+  AWAKENED_ONE: [
+    [
+      " =======",
+      " === =+++=",
+      "@@%#%*%#@*+*"
+    ],
+    [
+      "   ========",
+      " ====== ===++",
+      " ==++= +=+***+=",
+      " @@%*%@*#@##@%++*"
+    ],
+    [
+      "     ==========",
+      "  =========++====",
+      "  ====-==+  ===+++=",
+      "  === =-   ==+*++ +=",
+      " @#@@#**@@*+*##**%@#===="
+    ],
+    [
+      "       ===========+",
+      "     =========+======",
+      "   -========+   +======",
+      "  ======-=+=   ====+++++=",
+      "  ====  +--   ===+***   ==",
+      "  #*@@%**=#@@%==+****=#@%+===",
+      " @@@@@%%+*@@@@*%@@@#*%@@@@#++++**"
+    ],
+    [
+      "          ========++====+",
+      "       ====-==============+",
+      "     ==============+++=======",
+      "    --==========++    =========",
+      "   =-======--++++    =====+++++++",
+      "   =======++-- -=   =====+**    ==",
+      "   +===    = -     ====+**++++*  +==",
+      "   #*@@@@%**+=@@@@#===++**#%=+%@@%+====",
+      " @@@@@@@%##*=@@@@@%+*%@@@%*+*%%@@@@#+=====+++",
+      "       @@@###@@@@@@@@@@@@@@@@@@@@@@@@##%%%%%"
+    ]
+  ],
+  BEAR: [
+    [
+      " **+",
+      " +*+:",
+      "-*##-",
+      "++##*"
+    ],
+    [
+      "  ***",
+      "  ++++:",
+      " -*##+:-",
+      " =####--",
+      " +*##*=#",
+      " ==#%#=%"
+    ],
+    [
+      "   ****#",
+      "   ***=+",
+      "   +++**::",
+      "  -**##*-:-",
+      "  =#####*::+",
+      " :+##*##*-=",
+      " +*#####==#",
+      " -:=*###+=*",
+      " @#*+@@@*#@@"
+    ],
+    [
+      "    *****#",
+      "    **+*+*",
+      "     *++=+*=",
+      "   :=*+**#-::-",
+      "   -**####=::-+",
+      "  :+#######=::=",
+      "  :*#######*::=",
+      "  -*##**###+:=*",
+      " =*#######+==*%",
+      "  :-=*####**+*#",
+      "  +===*%%%#==#@",
+      " @@%#%%@@@%#%@@@"
+    ],
+    [
+      "       +******",
+      "      ********#",
+      "      #***+*=+*",
+      "        ****-:=*#",
+      "       #*++=+##*--=",
+      "     ::**+****#+::::-",
+      "    ::+***#*###=:::::=",
+      "    :+##*#######+:::-=",
+      "    :*###########=:::-*",
+      "   --############+:::-+",
+      "   :-#####**######+::-+",
+      "   :=####****###*+-:=*",
+      "  -*############==--*%",
+      "  **+**########*++++##%",
+      "  =::-=++#######**+*##%",
+      "   :::-++*%#%###+=.-+#",
+      "  @@#*+=--%@@%@@+==%@@@@",
+      " @@@@@@@@@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  BLUE_SLAVER: [
+    [
+      "    +***",
+      "     ****",
+      "      ***",
+      "      ++"
+    ],
+    [
+      "      +****",
+      "       *****",
+      "       +#***",
+      "       =*****",
+      "         ++#",
+      "         +*"
+    ],
+    [
+      "         ++****",
+      "         +=******",
+      "           *##***",
+      "           +*#**+*",
+      "           = #***+*",
+      " -   -    =  ******",
+      "             ****##",
+      "              = =",
+      "             #+%#"
+    ],
+    [
+      "            +++****",
+      "            +++*******",
+      "              =*+******",
+      "               #*##*****",
+      "               **##**++**",
+      "               == #****+*",
+      "               =  #*****+*",
+      " --    =-     == +********  -",
+      "                  **#*+*#*",
+      "                  *+ ++",
+      "                   == =",
+      "               @@@#++%*"
+    ],
+    [
+      "                  *+++++*",
+      "                  ++++*********",
+      "                  **+++**********",
+      "                    ==++++********",
+      "                      ****##*******",
+      "                       **###*******",
+      "                      ***###****++**",
+      "                       ==# #****+++**",
+      "                      ==+  ##*****++*",
+      "                      ==   #*******++*",
+      " -:========-:----    ==   ##**********",
+      "  :---     =              ************   -=",
+      "                          #***##*+**#*",
+      "                          #*+*# +*  ##",
+      "                            ==  =+",
+      "                            +=  +=",
+      "                          @#*==%+=#",
+      "                           %**#"
+    ]
+  ],
+  BOOK_OF_STABBING: [
+    [
+      " --=",
+      " :-***",
+      "--  **",
+      "=   +"
+    ],
+    [
+      "    =-",
+      "  --:-***",
+      "  :-=*#***",
+      " :-=    **",
+      ":=     **",
+      "-     =="
+    ],
+    [
+      "      ---",
+      "    :-=-=*",
+      "  -----:+*****",
+      "  .:--=+###****",
+      "   :--=     ***",
+      "  :-=       ***",
+      ":-==       ***",
+      ":=        *",
+      "==       ==-"
+    ],
+    [
+      "        -:-",
+      "     --++==",
+      "   -=---:.:*****",
+      "   ::---::+#******",
+      "   :---==*####*****",
+      "    :::-=      #***",
+      "   ::==         ***",
+      " ::-==         ***",
+      "::==         ****",
+      ":-=          *",
+      ":-         -::.",
+      " %%@@@@@@@@@*%*#"
+    ],
+    [
+      "            :::-",
+      "            ==---",
+      "        --=*+==:*",
+      "       -:----:..=**#",
+      "     --=--:--:..+*********",
+      "     -:::----:.=*##*********",
+      "    .:--------+*#####********",
+      "     .::::-=*####   ###******",
+      "      -:-::-==         #*****",
+      "    -:::===             #****",
+      "    ::-===              ****",
+      "  ::-====              *****",
+      " ::-===              *****",
+      "::-==               ***",
+      "::==                *",
+      "::==",
+      " :-+             =:--:.-",
+      " @%%@@@@@@@@@@@@@@%%@%%@@"
+    ]
+  ],
+  BRONZE_AUTOMATON: [
+    [
+      "-=---",
+      " ---",
+      " -=-",
+      "  =-"
+    ],
+    [
+      "--==---",
+      " ----=",
+      " --===",
+      "  -=-",
+      "  :--",
+      "   ++"
+    ],
+    [
+      "-        -",
+      "--==-----=",
+      "  -------",
+      "  ---==-=",
+      "  --=+--=",
+      "   :- =-",
+      "    - --",
+      "    :-:-",
+      "    ++*+"
+    ],
+    [
+      "-           -",
+      ":--=====-----",
+      " ---=-----==",
+      "  ---=---:-",
+      "   ----=+--",
+      "   ---+=--=",
+      "    --= --+",
+      "    :-+ =-",
+      "     :- :-",
+      "     :- :-",
+      "      = ==",
+      "    ##%@%#"
+    ],
+    [
+      ":-                 -",
+      ":--:-  =    +=  :---=",
+      ":---===-=====-:-----=",
+      " ---==+=--:-----===",
+      "    --------=-:-+",
+      "   --=--====--:---",
+      "     -- ::--=+ -",
+      "    ------===+=--+",
+      "     ===-=++-----",
+      "     ---==+ -----",
+      "      -::-  ---=*",
+      "       :-=   +:-",
+      "       -:=   =-=",
+      "       ::-=  :-=",
+      "        ::-  :-",
+      "         :-  :-",
+      "         ==  +=",
+      "      @****#%**#@"
+    ]
+  ],
+  BRONZE_ORB: [
+    [
+      " -",
+      " -",
+      ":-+",
+      " -=",
+      " ="
+    ],
+    [
+      "  =",
+      " :=",
+      ":-=",
+      ":-=*",
+      " --",
+      " -=",
+      "  ="
+    ],
+    [
+      "   -",
+      "  :=",
+      "  :-+",
+      " ::=",
+      "::=-++",
+      ":--=++",
+      " ----",
+      "  ==+",
+      "  -=",
+      "   ="
+    ],
+    [
+      "   -",
+      "   -+",
+      "  :-++",
+      "   :=",
+      " ::-++",
+      "::---*+",
+      "::-=+++",
+      " -----",
+      "   ==",
+      "  --++",
+      "   -+"
+    ],
+    [
+      "      =",
+      "     :=",
+      "     -=+",
+      "    :-=+",
+      "   ::--++",
+      "     :-",
+      "   ::---",
+      " :::-=++++",
+      "-:--=::=**+",
+      "::-----=**+",
+      " :---=+++++",
+      "  -------=",
+      "      -",
+      "    ====",
+      "   =--=++",
+      "    -:=+",
+      "     -=",
+      "      +"
+    ]
+  ],
+  BYRD: [
+    [
+      " ++==+++",
+      " ==+=+",
+      "    +"
+    ],
+    [
+      " +++=====+",
+      "+===+-++++",
+      "    +=+=",
+      "      +"
+    ],
+    [
+      "     +=== =====",
+      " +++++=+==+++++++",
+      " +====++-=+++",
+      "    = ++==+=",
+      "      =  ++++",
+      "          +"
+    ],
+    [
+      "        ====   ====",
+      "   +++++=++===++++=+==",
+      "+++++++==+====++++++++",
+      " ++====++*+:-++++",
+      "    --=  ++--=+=",
+      "        =+  *++=+",
+      "       =-    ++=++",
+      "              +"
+    ],
+    [
+      "            ======",
+      "       +++++==++== ==========++",
+      "   +++++++++==++===++++++++++===+",
+      " +++++=++++==+++-===+++++++++++++",
+      " +++++======++*+--=+=+++++    +",
+      "   ++--====*+  +-:-=++++*",
+      "     ----=*   ++=::-+*+",
+      "            ++**++++*+==+",
+      "             ==   *+++ =+==",
+      "           =-=     +++*=++",
+      "                    +++  ="
+    ]
+  ],
+  CENTURION: [
+    [
+      "  ++",
+      "#*+**",
+      " #**",
+      " %**"
+    ],
+    [
+      "   =++",
+      "##*++**",
+      "##*++**",
+      " *#*+++",
+      "  #**+*",
+      "  %####"
+    ],
+    [
+      "     =++",
+      "  ** =++*",
+      "###*+==+**",
+      "*###*=++***",
+      " *++*+++*++",
+      " #*##*++*++",
+      "  ##******",
+      "   **+* =*",
+      "  @@@##@##@"
+    ],
+    [
+      "       =++*",
+      "       =+=+*",
+      " ###***++++**",
+      "####**+===****",
+      "*####*+=+++#***",
+      "#*#****=+++**+*",
+      " #*++**++++**+",
+      "  *###******++",
+      "   *##**#****",
+      "    *#++*  =*",
+      "     # +*  +*",
+      " @@@@@%##@@##@@@"
+    ],
+    [
+      "            *+**",
+      "          =====+*",
+      "          +=*+=+**",
+      "   *****  ===+++**",
+      " ######*+*+++++++***",
+      "*######**+=====*****",
+      "**#####**+==+=+*******",
+      "#**#####**+=++*+*#**+*",
+      " #*#*++***+==+++***++*",
+      "  **+=++**++++++***++",
+      "  #**####*+*++++++*+*",
+      "   #*####**********+++",
+      "    #*###***#*******",
+      "     #*##++*##  ++**",
+      "      #*#*++*#  +=+*",
+      "        *  ++#   =+#",
+      "   @@@@@@@#**#@@@++#@",
+      "    @@@@@@##%@@@@#%%@@@"
+    ]
+  ],
+  CHOSEN: [
+    [
+      "  ++",
+      " +*+=",
+      " =**",
+      " ****"
+    ],
+    [
+      "  *+++",
+      "  *++*",
+      "  +**+==",
+      "  =***",
+      "  *++**",
+      " #****##"
+    ],
+    [
+      "    ++++",
+      "   **++++",
+      "   **++**",
+      "   ++***====",
+      "   =***** =",
+      "   =*****",
+      "    *++**",
+      "   *++****",
+      " %##*######%"
+    ],
+    [
+      "     +++++",
+      "     *+=+++",
+      "     **=++++",
+      "    +**+++**#",
+      "    +++++++======",
+      "    +******++====",
+      "    -+******#",
+      "    =+******#",
+      "     **++***#",
+      "     *+++****=",
+      "    **++*****#",
+      " @%#********###%@"
+    ],
+    [
+      "         +++++",
+      "       +++=++++=",
+      "       +*++=++++",
+      "         *+=++++++",
+      "       ****+******#",
+      "       ****++++***##",
+      "      ++++++++++========-",
+      "      ++++******+========",
+      "      *+*********++====+",
+      "      ==**********#",
+      "     =--+*********#",
+      "     ===+***+****##",
+      "        ***+++****#",
+      "        **++++****#",
+      "        *++++******+=+",
+      "       **++++*******",
+      "     #**************###%",
+      " @@%#########***#######%@@"
+    ]
+  ],
+  CORRUPT_HEART: [
+    [
+      "+ #*%",
+      "==+=",
+      "+-=*"
+    ],
+    [
+      "*  ##* %",
+      "== **+",
+      " =-==+",
+      "=====*",
+      " =-=="
+    ],
+    [
+      "*   %*### %%",
+      "==   ##+*%%",
+      " ==+ **=+",
+      "  =--+++",
+      "====-===+",
+      "=+==-==+#",
+      " +=--+= #",
+      "  ==+"
+    ],
+    [
+      "##   %#*#%##  %%",
+      "+*    %##*+* %%",
+      "-===   ##*=*#",
+      "  ==+ **#==+",
+      "   =-:=++++",
+      " ====-:====",
+      "-===-=-===+",
+      "=++---====##",
+      " ++---=+=+##",
+      "  +===+"
+    ],
+    [
+      "##      % *#%% ##   %%%",
+      "*#      %%#**#**#   %%%",
+      "=+        %%##++*#%%%%",
+      "--== +     ##*==*#%",
+      "  ===+    ***+==+",
+      "    =++ +**#*==+",
+      "    ==-::=*+++++",
+      "  =====--:==-===",
+      " =====-=--==-===",
+      " =====-==-====++",
+      " =++=--=-=====*#**",
+      " +++=----=====*##",
+      "  ++-----=++=   *",
+      "   *=---=+",
+      "     =++",
+      "",
+      "",
+      "  @@@@@@@@@@@@"
+    ]
+  ],
+  CULTIST: [
+    [
+      "#     *",
+      "*+-+==++",
+      "  *** ++",
+      "  +++*"
+    ],
+    [
+      "# +-:    *",
+      " *===+===++",
+      " * ***+ ++++",
+      "   ***+",
+      "   =*=+**"
+    ],
+    [
+      " #            *",
+      "##            *",
+      "*+*+-::     +*",
+      " *+-==+++====+++",
+      " ***+***+++++++++",
+      "    ******    ++",
+      "    ****++",
+      "     =*+=****",
+      "     +  ="
+    ],
+    [
+      "##                 *",
+      " ##                *",
+      "##   **          ***",
+      " * **-:.::       +*",
+      " +++=:=-=+**++===++++",
+      " ***=+=+***===+++++++++",
+      "   *  *****+*  +++++++",
+      "      **+*****      *",
+      "     **+*+**+*",
+      "     *++**++******",
+      "       =   -  *",
+      "       +  #=+"
+    ],
+    [
+      "###                       ***",
+      "  ##                         **",
+      "  ##                         **",
+      "###      *                *  *",
+      "##    ***+=::             ***",
+      " *+  **+:::.:-:          ****",
+      "  =+=++-:--:--=** *  *+++===++++",
+      "  ****=:-+=+*****+===--===+++++++",
+      "  ****=*+=+*+*+*+--=+++++++++++++++",
+      "  ****#   **+*****+*  ++++++++++++",
+      "          *******+++        ++++**",
+      "         ***+*+******",
+      "         **++*+*+*++*",
+      "       ***++****++++*",
+      "        **+++***++**+******",
+      "          =- *  -= ******",
+      "           =     :",
+      "          *+%   *++*"
+    ]
+  ],
+  DAGGER: [
+    [
+      "       =",
+      "    =--+",
+      " *=-=+#",
+      " +"
+    ],
+    [
+      "       +-==-+",
+      "     *+:--+*",
+      "  #=-:-=**#",
+      " ===+*"
+    ],
+    [
+      "           =   *--",
+      "          #=:-===-*",
+      "       ##*-::--**#",
+      "    ##*-:::-++=*#",
+      "   #=:-:=++**#",
+      "  =--+++*",
+      "  +"
+    ],
+    [
+      "                     ++",
+      "              +-=*##+-:-*",
+      "             #+=::-====+#",
+      "          ##*+.::::-***#",
+      "       ##*===-.:++--*##",
+      "     ##**:.:---++***#",
+      "    #+::::-+***###",
+      "   ---=**++#",
+      "   =#"
+    ],
+    [
+      "                                +=+",
+      "                      -=*######=-:--+",
+      "                     #*-::-=**+--::-=",
+      "                   ##*==-::::-==+++*##",
+      "                ###**:.:::::--*****##",
+      "             ####***=..::-=-:-****##",
+      "          ####*+=-==-:..=+++--**###",
+      "        ###***:...::::-=++***+###",
+      "       ##+==--::.-++++++*#####",
+      "      ##*:.::::-=+*#######",
+      "     *==-:=++++++*###",
+      "    +:--=+####",
+      "    -+"
+    ]
+  ],
+  DARKLING: [
+    [
+      "   %%%##%",
+      " %%%%%%%%%",
+      " #%##%%%%%%"
+    ],
+    [
+      "        %*##%",
+      "   %%%%%%%%%%%",
+      "  %%%%%%%%%%%%%",
+      " %*%%+*%%%%%%%%%",
+      " %%%%%%%%%%@@@@@@"
+    ],
+    [
+      "             **%%%%",
+      "      %%%%%%%%%#*%%#",
+      "   #%%%%%%%%%%%%%%%#",
+      "   %%%%%%%%%%%%%%%%%%",
+      "  %=*%%#-*%%%%%%%%%%@%",
+      " %%%%%%%#%%%%%%%%%%%%%%",
+      "  @%%%%%%%%%%%%%@@@@@@@@"
+    ],
+    [
+      "                 ##%%%%%",
+      "          %%%%%%%*+%+*%%%",
+      "      %%%%%%%%%%%%@@%%%@%#",
+      "    #%%%%%%%%%%%%%%%%%%%%%",
+      "   %%%%%%%%%%%%%%%%%%%%%%%%#",
+      "   %*+%%%%**%%%%%%%%%%%%%%@%",
+      "   %+*%%%%-:*%%%%%%%%%%%%%%%%#",
+      " %%%%%%%%%%%%%%%%%%%%%%%%%%%%%@",
+      "   @%@@@%%%%%%%%%%%%%@@@@@@@@@@@"
+    ],
+    [
+      "                       #%%%%%%%#",
+      "                      %#:+%%#%%%%#",
+      "           #%%%%%%%%%%%%%%%*:#%%@%#",
+      "        %%%%%%%%%%%%%%%%@@@@%%@@@%#",
+      "      #%%%%%%%%%%%%%%%%%%%%%%%%%%%#",
+      "     #%%%%%%%%%%%%%%%%%%%%%%%%%%%%%#",
+      "     %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%#",
+      "    %#=+%%%%%%++%%%%%%%%%%%%%%%%%%%%@%",
+      "    %*:=%%%%%*..-%%%%%%%%%%%%%%%%%%%%@%#",
+      "   %%%%%%%%%%%##%%%%%%%%%%%%%%%%%%%%%%%%",
+      " @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@@@@%%%%@@",
+      "    @@@@@@@%%%%%%%%%%%%%%%%%@@@@@@@@@@@@@@@"
+    ]
+  ],
+  DECA: [
+    [
+      "  .--",
+      "..:====",
+      "---+++=",
+      "  +**"
+    ],
+    [
+      "    .--",
+      "  ..-----",
+      "...:-======",
+      ":-:-=++++=",
+      "   --++= -",
+      "   +@#%#"
+    ],
+    [
+      "      .:--",
+      "    ..:-----",
+      "  ....----=---",
+      " ....:-======---",
+      ":::::-=====+++++",
+      " ---::==+++++==",
+      " -  :--=+++=  =",
+      "     - =+*++",
+      "   @@#@@@@@%@@"
+    ],
+    [
+      "         .---",
+      "       ..:-----",
+      "     ....--------",
+      "   .....----====---",
+      " ......:-=========---",
+      ":......:---===========",
+      " :---::-+++++++++++=+",
+      " :---:::=+=+++++++=-+",
+      " --  ::--=+++++=+  -+",
+      " -    :---=+++==",
+      "       -  ++* ++",
+      "   @@@@#@@@@@@@#@@@@"
+    ],
+    [
+      "              .---",
+      "           :..:-----",
+      "         ....:--------",
+      "       :.....-----------",
+      "      ..:...:-------==----",
+      "    .......:---=========----",
+      "  .........---============----",
+      " .........:-========-=----=-----",
+      ":::::::::.:--==========++++++++",
+      " -:----::::=++===++++++++++==+",
+      "  :----::::-=+==++++++++++=--+",
+      "  :-----::::-=+===++++++++ --+",
+      "  --   -::-:--++++++++=+    -+",
+      "  -=     :-----++++++==+    -=",
+      "         :--=-==++++ =+",
+      "          -=   ***   ++",
+      "    @@@@@@*#@@@@@@@@@@*@@@@@@@@",
+      "        @@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  DONU: [
+    [
+      " :-----",
+      ":-=+----",
+      "--==---+",
+      "==+++++"
+    ],
+    [
+      "  ::::----",
+      " :--==-----=",
+      ":--=*  --:-=",
+      "---====---=+",
+      "---=-----=+",
+      "  = #**#  +"
+    ],
+    [
+      "    :::::-----",
+      "  :::------:----",
+      " ::--=====---:---",
+      "-:---=*   ----:--=",
+      "-----=*   -------+",
+      "-----=====--:--=+*",
+      " -----------:-=+*",
+      "=-===========+++",
+      "   =%         %*"
+    ],
+    [
+      "      -:::::------",
+      "    :::::-----:::----",
+      "  -::----=------------",
+      " -::---==++==----::----",
+      "-::---==*    =----:----=",
+      "-:----=+*    =----:----+",
+      "------==+++===----:---=*",
+      " -------====----:---==+*",
+      " -:-=-----------:--=+**",
+      "---+=====--------=+++*",
+      "   ==+  *++++++**   =+",
+      "    =*@@@@@@@@@@@@@%*@"
+    ],
+    [
+      "           ---:::--------",
+      "       -:::::::::::--:::----",
+      "     -::.::----------:::------=",
+      "    ::.:-----=------------------",
+      "  -:.:-----=======-------::------",
+      " -:.:-----==++++++==------::-----=",
+      " -.:-----==+*      =------::-----=+",
+      "=:.------==+*       =-----::-----=*",
+      "---------==+*       ------::-----=*",
+      " --------===+++++===-------:----=+*",
+      " ---------==========----:-----===+*",
+      " =-:--------------------::--==++**",
+      "  ::-==----------------::--=+++**",
+      "----=+=-==------------:--==++++",
+      "==-  =-==+++============+++++=+*",
+      "     --+     *********       =++",
+      "     %==%@@@@@@@@@@@@@@@@@@@%+*",
+      "      %*@"
+    ]
+  ],
+  EXPLODER: [
+    [
+      " ----",
+      "---::-",
+      "-==++*",
+      "   *"
+    ],
+    [
+      "  -===",
+      "--:--:--",
+      "-===:--=",
+      " -==+++*",
+      "    +"
+    ],
+    [
+      "   -=====",
+      "  ---------",
+      "---::---:::-",
+      "--=---:...:--",
+      " -======+++=+",
+      " ---===++++**",
+      "    ===*****"
+    ],
+    [
+      "     =======",
+      "   =--=------",
+      "  ---:---------",
+      "---::::----..:--",
+      "---=----:....::--",
+      " --====----+===-",
+      "  ---=====++++++*",
+      "  ---====+++++***",
+      "      ==-+******",
+      "",
+      "",
+      "       @@@"
+    ],
+    [
+      "          +======+",
+      "     =-=========-+",
+      "    =----=----------",
+      "   =---::-------=-----",
+      "  ---:::::-----=::::---=",
+      "-----::::::::-:-...::---",
+      "-----=-------.......:-=-",
+      " ---=======--...:-:.:--:",
+      "  --====--=====+++++++==",
+      "  +----========+++++++++*",
+      "   ---========++++++++***",
+      "    ===--=====+++++******",
+      "         ==--+********#",
+      "            =****"
+    ]
+  ],
+  FAT_GREMLIN: [
+    [
+      "-:",
+      "",
+      " +",
+      " ++"
+    ],
+    [
+      "-::",
+      "  =",
+      "",
+      " ++-",
+      " +++",
+      " ##"
+    ],
+    [
+      " :::-",
+      " -:--",
+      "   -",
+      "   -",
+      "",
+      "  ++--",
+      " +++++",
+      "  +++",
+      "  % #"
+    ],
+    [
+      "  --:-=",
+      " -::::=",
+      " =  =",
+      "    -",
+      "    -",
+      "    =",
+      "    =",
+      "  =++=--",
+      " +++*+++",
+      "  +++++",
+      "  *#***"
+    ],
+    [
+      "     == -",
+      " -:::::::=",
+      " =-::::--=",
+      " ===  =",
+      "      -",
+      "      -",
+      "      -",
+      "      -",
+      "      =",
+      "      =",
+      "     ++++",
+      "   +=+++=---",
+      "  +*=+++=++*",
+      "  +++++*++*",
+      "   +++++++*",
+      "    **++*+",
+      "    #   %#"
+    ]
+  ],
+  FUNGI_BEAST: [
+    [
+      "   =--=",
+      " =   +",
+      " =+++*+++++",
+      " ###*****#"
+    ],
+    [
+      "     -::--",
+      "     +==+++",
+      " =++ = +* ==+ = =",
+      " +=+++***++++++ +",
+      "  =+*+++++++++",
+      " @%@@@%%@%@@@%"
+    ],
+    [
+      "         :::--=",
+      "       --::---==+",
+      "   =   ##**=**#",
+      "  =++   =  +*   -      ==",
+      "  =++++++** * ===+*+ +=  =",
+      "  +==++++*+***++++++++*  =",
+      "   -+++++++++++++++++*",
+      "   **  ##*++***#*##***",
+      "   @@@@@@%@@@@@@@@@@@@"
+    ],
+    [
+      "            :::-:--",
+      "          -:::-----=",
+      "         =========++++",
+      "   ==         =+",
+      "   =++*   ==  =+*   ---       ==",
+      "  ==++++  =+    +    =-=++  ==  ==",
+      "  +=++++++++**+*  ===+++***++*  +=",
+      "   ===++++++*+****+++++++++++    =",
+      "    -+++++++++++++++++++++++    +",
+      "    =++  ***+++++++*****++ +",
+      " @@@@#@@@@@@###%@@%#@@@%@@%%@",
+      "       @@@@@@@@@@@@@@@@@@@@"
+    ],
+    [
+      "                :::::----",
+      "               :::::--:---=",
+      "             ----------------",
+      "            =++=====-==++*****",
+      "     =+         ***+=+",
+      "    ===+           =+",
+      "   =-++++     -=   =+**     --- +       =====",
+      "   ==++++++  +=+     *+     ====*+++  ==+   ==",
+      "   +=+++++++++++****++   ====+*++*   +++    +=",
+      "    ==+=++++++++***+****+++==++++++++++*   + =",
+      "    *=-=+=+++++++*+*****++++++++++++++*     =",
+      "     =-  =+++++++++++++++++++++++++++*     +",
+      "     ==++   **+++++++++++++++++++=*        +",
+      "       #*@@@@%%%*+*********%%###@@***+*",
+      " @@@@@@%@@@@@@@@@#%@%@@@@@@@@@@@@@@@@%@@@@@@",
+      "          @@@@@@@@@@@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  GIANT_HEAD: [
+    [
+      " :::---",
+      "-:--::::---",
+      "----:::-====",
+      "  #***+####"
+    ],
+    [
+      "  :::---=-",
+      "::::::::::-:",
+      "------:::::--=--=",
+      "-----::-::---====",
+      " *+====---==+++++"
+    ],
+    [
+      "    :::----==-",
+      "  :::::::::-----",
+      ":::::--::::::::::-=",
+      "---------::::::::-------",
+      "--------::-::::----===---",
+      " -------::-:::----=======",
+      "  *+======-----==+++++++*"
+    ],
+    [
+      "       :---  -==-",
+      "   ::::::::-----==-",
+      "  ::::::-:::::::::---:",
+      "::::::-----:::::::::::-==-",
+      "-----------::::::::::::--------",
+      "------------::::::::----===-----",
+      " ---------:::-:::::-----=====---=",
+      "  ---------::-::::------+========",
+      "   #++======--------==++++++++++",
+      "         @@@@@@@@@@@"
+    ],
+    [
+      "                 -===--",
+      "      ::::::::------===---",
+      "    ::::::::::::-:::--==--=",
+      "  :::::::::-::::::::::::::---:",
+      " :::::::----::-:::::::::::::::-==",
+      "------::-------::::::::::::::::----------=",
+      "----------------:::::::::::::----=--------",
+      "----------------:::::::::::------====------",
+      " --------::----::--::::::--------=--===-----",
+      "  ---------:::::::-::::::--------+=====-====",
+      "   =-----------::-::::::-------==+==========",
+      "     *+=========------------=++++++++++++++*",
+      "   @@@@@@@@@##############%@@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  GREEN_LOUSE: [
+    [
+      "*++::--",
+      "+==:::--:-",
+      "====:===:==*"
+    ],
+    [
+      "* =*  --=",
+      "+*==-::::----=",
+      "====-::::--::::+",
+      "=-====:-----::-==",
+      " ==+++=+*+++==*+*"
+    ],
+    [
+      "    +#",
+      "*# =#+-:::::=--===",
+      "+*+===-::::::-----:-",
+      " =-===-:::::----:::::-+",
+      "=--======:::-----::::-+",
+      "=----===::-==--==::-====+",
+      " =+++*+#*++##+*#**++****#"
+    ],
+    [
+      "     ++%",
+      "+#  =+%    :-:--=+",
+      "+*# =*==::::::::-:----==*",
+      " +#=====-:::::::-=-----:.:+",
+      " ==--===-:::::::-----::::::--+",
+      " =--=====---::::::---:::::::=#",
+      " =-=======+-:::===----::::---==+",
+      " =----===+-::-+==--===-::-=+====*",
+      "  ++++***##**+*##**#%###*+****#%"
+    ],
+    [
+      "        +#%",
+      " *%   ==#%",
+      "+#%   =*% ++=--:::::-=+=-==",
+      "+**% +=*==-::::::::..:::-------==#%",
+      " ++%+======-::::::::::-==------:.:-+",
+      " ++*=-======:::::::::==---==--::::::=+",
+      " =----=====-::::::::::::----:::::::::::=%",
+      " =----=======---:::::::::----::::::::-=*%",
+      " =--========-=+-:::::-==------::::::::-=++",
+      " =--=--=---==+-::::===-----===-::::====---=*",
+      " +------====+=--::-+++=====++==-:--=++====++#",
+      "   ++*******#%%##*++#% ###%%  %%#*+*#**###%",
+      "                    %"
+    ]
+  ],
+  GREMLIN_LEADER: [
+    [
+      "  ==+",
+      "  +++",
+      "  =++*",
+      "  ++*"
+    ],
+    [
+      "   = -=",
+      "   +++*",
+      "   ++++*",
+      "   ==+++*",
+      " =====+*",
+      "   #***"
+    ],
+    [
+      "     =   -",
+      "    -=====",
+      "     +*=++*",
+      "     ++++++*",
+      "     ===+*=+*",
+      "     +=++*=+*",
+      "    =====+=+*",
+      " === =====+*",
+      "     #+##*#"
+    ],
+    [
+      "      =+",
+      "      -+ +=:-",
+      "      =++=+=+*",
+      "      ++*=*+**",
+      "      +++++*++*",
+      "       =++=*+=+*",
+      "       =-=***==**",
+      "       ++==++==**",
+      "    -=+=====+=+**",
+      "  === =======+*#",
+      "       +++**+*",
+      "     @@@#@%@#%@@@"
+    ],
+    [
+      "         ==",
+      "         -=      --=",
+      "        --+ +++=-:-+",
+      "         ==+===+==++",
+      "         +++++=*+++*",
+      "          +**+++++***",
+      "          +++++++*++*+",
+      "          ++++*++*===+**",
+      "           =++==+**+=+**+",
+      "           ----+***+==***",
+      "           ==+*++**+==***",
+      "          +++====+*===+**",
+      "        =+========+===***",
+      "     -=-=+========++=+**",
+      "  ===++   =========+++#",
+      " =        +===+++++*+",
+      "           %**%#%##+%",
+      "       @@@@%%%@@@@%%@@@@@@"
+    ]
+  ],
+  GREMLIN_NOB: [
+    [
+      "++",
+      "##*",
+      "###",
+      "# *  =-"
+    ],
+    [
+      "++-",
+      "##***",
+      "####*",
+      "####*",
+      "##***",
+      " # # - --=:"
+    ],
+    [
+      " ==:-",
+      "+**+*",
+      "#####**",
+      "######*#",
+      " #####**",
+      " #####*#",
+      " ##**##",
+      " ##  *+--------.",
+      " %#  #      ++=-"
+    ],
+    [
+      "  =-:-",
+      "=**#--",
+      " ****##",
+      "######****",
+      "#######***",
+      " #######**",
+      " #######**",
+      " #######*#",
+      " ##**####",
+      "  #  -+*+-    ---   .",
+      "  #    #   :-------:.",
+      " %%%  %%"
+    ],
+    [
+      "   ---:",
+      "-+=+=-:::-",
+      "-+**##=:-",
+      "  ******##",
+      "  #*#**###***",
+      " #########****#",
+      "###########***#",
+      " ##**#######***",
+      " ###########***",
+      " ###########***",
+      " %###########*#",
+      "  #%#########*#",
+      " %###########*#",
+      " %###*+=+###*#",
+      "   ##    -++++-       --=:    :",
+      "   ##     ##  -----:--------=-..",
+      "    #     %#           ------..:",
+      " @%##%@@@@##@"
+    ]
+  ],
+  GREMLIN_WIZARD: [
+    [
+      "      ++",
+      "       +",
+      "      *=",
+      "      #**"
+    ],
+    [
+      "         +=",
+      "         ++=",
+      "   ++     +=",
+      "         *+=",
+      "         + +",
+      "         # # #"
+    ],
+    [
+      "             =++=",
+      "             ++=+",
+      "              **+",
+      "     + +       ++=",
+      "     ==+      *++=",
+      "         +=+ #*++=",
+      "             ++ =+",
+      "              *  +",
+      "              %  %"
+    ],
+    [
+      "                    ++-",
+      "                  =++++",
+      "                  +++++",
+      "                    *++=",
+      "       +++          +++-+",
+      "      =+  +         *++=",
+      "        =+++        *++=",
+      "             ==    #+++=+",
+      "                =++++  =+",
+      "                   ** +=+",
+      "                   #*   * +++",
+      "                   %%@@%%@"
+    ],
+    [
+      "                             +=-+",
+      "                         =++++==",
+      "                          ++++++",
+      "                         *=++=++",
+      "                           ***++*",
+      "                             ++=-=",
+      "         =+++++             *+++==",
+      "         =+   +             *+++==",
+      "          ===+              **+++=",
+      "              ++++         ***++==",
+      "                  ===     ##++++==",
+      "                     =+++++*+   ==",
+      "                           ++++ =+*",
+      "                           **  ==+++",
+      "                           #*    ** +++=",
+      "                       @@@%#*%@ %*#      =+**"
+    ]
+  ],
+  HEXAGHOST: [
+    [
+      " **+++*",
+      "*+-.:==**",
+      "*+-::=+*#",
+      " **++***"
+    ],
+    [
+      "   *******",
+      " *+==-===+++",
+      "#*=:...=-=+#",
+      "*+=-..:==++*",
+      " **+====+***",
+      "  ##****#*#"
+    ],
+    [
+      "     #********",
+      "  ***+++++++++***",
+      " *+++==--====+++*+",
+      " *++=:....:==-=++*#",
+      "#*+==......==-=++*#",
+      "*+++=-:..:-=-=+++*#",
+      " *+++==-=====+++*#",
+      "  ##**++++++***#*#",
+      "    ##########*#"
+    ],
+    [
+      "      ####**###**#",
+      "     #**+++++++++++*#",
+      "  #**++++=====++++++**++",
+      " #*+++==--:-===--=++++++",
+      " **++=--:....:===-==++***",
+      " **++=-........+=--++++##",
+      "#**++=-........+=--=+++*##",
+      " **++=--:....-==--=++++*#*",
+      " *++++===--====-==+++***",
+      "   #*++++======+++++***#",
+      "    ###***++++****#*###",
+      "     ##########**## #"
+    ],
+    [
+      "           ##    **###*##",
+      "         ###****+*******+***#",
+      "      ###**+++++++++++++++++*##",
+      "   ##**+++++++=====++++++++++**#*+",
+      "  #*++++++=+==------======++++++*+++",
+      "  #++++++==---:::-=+==----=++++++***",
+      " #***+++==--:.......-++=----=++++****#",
+      "  *#*++=---...........=+=---==+++***#",
+      "###*+++=--:...........-+=---=+++++*###",
+      "#*#*+++===:...........=+=---=+++++*###",
+      " ****++===-:.........-++=--==+++++*## *",
+      " *++*+++=-==-:....:=+==---===+++++*## +",
+      "  *++++++==-----======--==+++++****#",
+      "     **++=++=====--====+++++++++**#",
+      "     ##*+++++++=++++++++++++**##**#",
+      "     #*####***++++++++****##**####",
+      "       *####***#**##########*###",
+      "          #######  ####***#"
+    ]
+  ],
+  JAW_WORM: [
+    [
+      "  ++=++",
+      "+++++====",
+      " *+**++#**"
+    ],
+    [
+      "    +===+",
+      " +++++++==+",
+      " +++++++=====",
+      " *+++++++=****++",
+      "       #*"
+    ],
+    [
+      "        +===",
+      "   ++++==++=+++",
+      "  +++++++++===++=",
+      " ++++++++++++==+===",
+      " ++++++++++===+++++++==",
+      "  #*****###*+++%@@",
+      "          %#"
+    ],
+    [
+      "           +====",
+      "      +++====+=+++*",
+      "   +++++++++++=====*",
+      "  ++=+++++++++==-==+===",
+      " ++++++++++++++++===+====",
+      " +++++++=+++++====+++++++++=",
+      " *+++++++++++++++=+*###***++====",
+      "     @%%%@@@@%*++++*@@@@",
+      "              %#"
+    ],
+    [
+      "                 ====",
+      "           +++======++*",
+      "       ++++=====+++===+++=",
+      "    +++=+=++++++++++==++=+",
+      "   +++=++=+++++++++==--===++==",
+      "  ++++++==+++++++=+++============",
+      " ++++=+++++=++++++++++++==++++++==",
+      "   +++*+*++=+++++++======++++++++++++",
+      " *++=++==++++++++++++=+=++******++++++======",
+      " @@@%***********######*===+%@@@@@@",
+      "             @@@@@%*+++#%%@",
+      "                   @@%"
+    ]
+  ],
+  LAGAVULIN: [
+    [
+      "   -:..::-=",
+      " -=*+==::-+",
+      " +*#%%*==-"
+    ],
+    [
+      "     --:.....:--",
+      "   .:-...-:--::=",
+      "  -+*###+--::.=*",
+      "  =*#%%%%%--::-",
+      " @#*######*#%%#@@"
+    ],
+    [
+      "         +-::......::--+",
+      "      ::-.......:.-:-:-*",
+      "    :.:=-....==--::::-+",
+      "   :-**####*=:-::::.-+*",
+      "  -=*###%%%%%%=::::.:+",
+      "   =*##%%%%%%%*-==--:=",
+      " @@@******###***#%@@%%@@@"
+    ],
+    [
+      "             -=:::......:::--=",
+      "         ----...........::=---+",
+      "       :--=.........:=---::::=*",
+      "     -..:--:....:=#=-:::::::=*",
+      "    ::=**###%##+-::=:::::.:=**",
+      "   =-*#####%%%%%%#=:::::..:+*",
+      "   -=**###%%%%%%%%#-::::::.-*",
+      "    =+*###%%%%%%%%%===++==--=",
+      " @@@@#*******####****#%@@@@@@@@@@",
+      "  @@@@@@@@%#######%%@@@@@@@@@@@@"
+    ],
+    [
+      "                   *=:-:::...:.::::::--=+",
+      "               :-=::..............:::----+",
+      "            ::--...............:=--=-::-=*",
+      "         -::-=-........::...+*-:-::::::-+*",
+      "        :..:--:.......:-*+::::::::::::-+*",
+      "      -.:-==+****+=-:.::-*+=::::::::--+*",
+      "     -:=+######%%%%%%#+-::-:::::::.:-+*",
+      "     :+**#####%%%%%%%%%%*-:::::::...-+*",
+      "     -+**####%%%%%%%%%%%%+-:::::::...=*",
+      "     -+***###%%%%%%%%%%%%#-------:::::=",
+      "      ==*#####%%%%%%%%%%%*=+++****++==+",
+      " @@@@@@%*++++***####%##**+**##%@@@@@@@@@@@@@@",
+      "  @@@@@@@@@@%##**++***####%@@@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  LOOTER: [
+    [
+      "   ++*",
+      "  =+++",
+      "   **+",
+      "   + +"
+    ],
+    [
+      "     ***",
+      "      ==+",
+      "   =++=++",
+      "    ++*+=+",
+      "    =* *+",
+      "     +  ="
+    ],
+    [
+      "        **#",
+      "        =+++*",
+      "    -     +=+",
+      "    *=+++==++*",
+      "     ++===*+++",
+      "       ****+-=",
+      "      =+* ***",
+      "       =   ==",
+      "       *    +#"
+    ],
+    [
+      "          ****#",
+      "         ++*****#",
+      "           =-==+*",
+      "      =     ++==+*",
+      " ##  *==+++++==++*",
+      "      *+++=--+*+++",
+      "         =+**++==+",
+      "        *******+-=",
+      "        =+*  ****",
+      "         =    ==+",
+      "         +*     -=",
+      "                %"
+    ],
+    [
+      "                *****#",
+      "               #*#*##*##",
+      "              ++++*****###",
+      "                ==--====+*",
+      "        -=          +++=++",
+      "         -+        ++===++*",
+      "          :+   +++++===+++*",
+      "   *####**+==++++  --=++++*",
+      "          *+=+++=---+**++++",
+      "             +=--+***+===+++",
+      "              ******++++=-=",
+      "             ***********--=",
+      "             =+***   **+***",
+      "            ===*    *+****",
+      "             ===      ===",
+      "              ==        --=",
+      "             @+#@@@     *-="
+    ]
+  ],
+  MAD_GREMLIN: [
+    [
+      " +++",
+      "  **+*",
+      "  **",
+      "  #*"
+    ],
+    [
+      "   =+",
+      "  +*+ =#",
+      "=+ ***#",
+      "   **#",
+      "  *# #",
+      "     #"
+    ],
+    [
+      "     =+",
+      "  ++* =#",
+      "    +*+# =*#",
+      "-*=  *****#",
+      "=**##***#",
+      "    ****#",
+      "    #  *#",
+      "    #  *#",
+      "       ##"
+    ],
+    [
+      "       -=+",
+      "        *=%",
+      "  =**=***-%",
+      "      ***+# ==+*#",
+      "      +***#  **#%",
+      "-=++  ******###",
+      " **#### ***#",
+      "        ***#",
+      "     **###**",
+      "     *#   **%",
+      "     *#   *#",
+      "      #   ##"
+    ],
+    [
+      "           -==",
+      "           =*=+%",
+      "    =#-+     ==%",
+      "   -++**=# **==%",
+      "        =****++#  --+**",
+      "         ++*+=*#  +===**%",
+      "          *****#   *+#*#%",
+      "=-*#-*    *##********##",
+      "--++=## *********###%",
+      "  %#*####% ******#",
+      "            ****#%",
+      "          ******#%",
+      "        **#####**#",
+      "        *#%    **#%",
+      "        *%     #*#%",
+      "        *#%    *#%",
+      "        #%%    *#",
+      "               ###"
+    ]
+  ],
+  MUGGER: [
+    [
+      "   ++",
+      " -=-==",
+      "  =+++",
+      "  +  +"
+    ],
+    [
+      "    *+*",
+      "     ===",
+      "  ===-+++",
+      "   ++*++*",
+      "   -= ++",
+      "    *  +"
+    ],
+    [
+      "      ****",
+      "       ===++",
+      "   -    =--=",
+      "   =-+==-===+",
+      "     =-=*++++",
+      "     ++++++*#",
+      "     -+  *+*",
+      "      -    -",
+      "           *@"
+    ],
+    [
+      "        #****",
+      "         +++***",
+      "          =====+",
+      " =  :      =--==",
+      "    =-=++==--===+",
+      "      =+---=*++++",
+      "       ==++*+=+++",
+      "       +++***+**#",
+      "       -+*  *++*",
+      "       --    +=-",
+      "        =      -+"
+    ],
+    [
+      "             #******",
+      "             ***+****",
+      "              +++=*++**",
+      "               -=-===+++*",
+      "                  *=---=+",
+      " ==   :-         =+---===*",
+      "   =+++--++=======---==+=+",
+      "        --++*   -:-=+=++=+",
+      "         -=+  ----***+++++",
+      "          *=--- ***++=+++=+",
+      "            **++++++++=+**",
+      "          **++++****++***#",
+      "           -=***   *+++**",
+      "          =-=*     *+++*",
+      "           =-=       =-=",
+      "            =-=        --",
+      "           @=*         --*",
+      "                       @"
+    ]
+  ],
+  MYSTIC: [
+    [
+      " ---.",
+      "   :.-",
+      "  :.-=",
+      "  ===+"
+    ],
+    [
+      " -- :::",
+      "  -  =-.:",
+      "  = :.:.-",
+      "  =-:...-",
+      "    ..-++",
+      "    ----="
+    ],
+    [
+      " ---   .:.:",
+      "  =-  ----..",
+      "   -   +-=...",
+      "   -   :.-..-=",
+      "   =  ::.:..:=",
+      "   ==--.....-=",
+      "    - ...:++*+",
+      "    = ...::::-",
+      "      *-+++==#"
+    ],
+    [
+      "  ---    ...:",
+      "- = -  --::-::",
+      "   =-    *=+=..:",
+      "    -    =---...-",
+      "    -    ..:-..:-=",
+      "    =    :..:..:-=",
+      "    ==-::.......-=",
+      "     ==-:...-::++",
+      "     -  ....=**++",
+      "     = -....::::-",
+      "        -:-------",
+      "       @#*@@@@#*@@@"
+    ],
+    [
+      "  ------       ....",
+      "- - = - =   ....::..:",
+      "    -  -   :==:.--.:::",
+      "     --=      *==++:...:",
+      "      -       **+=+=.....-",
+      "      -       =-.::-....:-",
+      "      --     :...:-:...:--=",
+      "       =      :..:-:...:--=",
+      "       =     -....::....--=",
+      "       -   :::....:.....:-=",
+      "       ==+::--.....:....:-=",
+      "        =*-=-......-:.:+*+=",
+      "        -   ......-+******+",
+      "        -  =......-=+*+=--",
+      "        -   ......:..:::--",
+      "         =  :......:..:::-",
+      "         +  %=-+#%%%%#*-*#",
+      "          @@@@@@@@@@@@##@@@@"
+    ]
+  ],
+  NEMESIS: [
+    [
+      " .-=",
+      " ==*+",
+      " ==++",
+      "=+*"
+    ],
+    [
+      "  :.:-",
+      "  .-=+*",
+      "  ==+*++",
+      " ====*++",
+      "+  ===",
+      " =++"
+    ],
+    [
+      "       :",
+      "   ..:-=+",
+      "   -.-==*+*",
+      "   =-+++*+++",
+      "  =++==***++",
+      "  =====+*+++",
+      " +  =-===",
+      "+=-  -= --",
+      "   *#%"
+    ],
+    [
+      "          -",
+      "    .:..:--",
+      "     .:-===*+",
+      "     .:===+*+*+",
+      "    =-==++**+++",
+      "   =+++==+***+++",
+      "   ======+***+++",
+      "   +=+====+**+++",
+      "  +*  =-===+",
+      "++      == --",
+      " ===-=---",
+      "      @@@@"
+    ],
+    [
+      "               :",
+      "     :         :-",
+      "      ..:...::-",
+      "       :..=:====+* *",
+      "        .::=====+*+*",
+      "       -.:-====+***+*+",
+      "      +-.-====++**++*++",
+      "      +===+++++*+**++*+",
+      "     =+**+====+*+**++++*",
+      "    =========+**+**+++++",
+      "    ===++=====+****+++++",
+      "     +=========+***++++*",
+      "    +*  ==--====++*",
+      "  ++      =-======",
+      "++=          == =--===",
+      " ==----------=",
+      "     =====",
+      "      @@@@@@@@@@@@@@@"
+    ]
+  ],
+  ORB_WALKER: [
+    [
+      "   --=+=",
+      "  :---=++",
+      "- ---=++=*",
+      "=*@*###+="
+    ],
+    [
+      "      --==",
+      "    ----=+++",
+      "  ::------=++",
+      "   -=---===+= *",
+      "--= =-===+*--=",
+      "#*@@@%@@@@@**#"
+    ],
+    [
+      "         ---",
+      "        -----+++==",
+      "      -------=++*+=",
+      "    -:----------=*++",
+      "   -:::-:---=====+++",
+      "    --==-=======++*= **",
+      ":---  -=----==+*+=:-+#",
+      "-==*  @*=+******#-=--",
+      "@#*@@@@@@@@@@@@@@***%"
+    ],
+    [
+      "            ---",
+      "           -----=====",
+      "         --=-----+**++==",
+      "        ----------=++*++=",
+      "      -:-------------=*++=",
+      "     ::::=------======+++=",
+      "     -:--+------======++*=  *",
+      " :-   ---=-----======++*== +*",
+      ":----   -=-------=++**=-::=#%",
+      ":-===    *====+++++++*-----",
+      " +=*@@@@@@@#@@@@@@@@@@#===+",
+      " @%%@@@@@@@@@@@@@@@@@@%*%@@@"
+    ],
+    [
+      "                   ---",
+      "                  -=---",
+      "                --=------=====-=*",
+      "              ---=-----:-+****++=-+",
+      "             ---=------:--=+**+**+=-+",
+      "           -----=:-----------==+*+++=+",
+      "         --:---=-----------=-::-+*++*=+",
+      "        -::::--=:---------=====--+*+++=",
+      "       :::::::+:--------========-=*=++=",
+      "       =-::--==:::------=========++=**-   *",
+      "         ----*====++++++++++*+++++++#==  +**",
+      "  :-      ---+-:-::------------=+**#-:+  +**",
+      " :----=     --+:----------==++****=::::+@#%@@",
+      "::-----=     -=-----=====+****++=::------",
+      ":-====+      @#=-===+**++===++*#%+:-=---:",
+      " ====*@@@@@@@@@@##%@@@@@@@@@@@@@@%-=====",
+      "@@%*+%@@@@@@@@@@@@@@@@@@@@@@@@@@@@+++*#@@@",
+      "       @@@@@@@@@@@@@@@@@@@@@@@@@@@%@@@@@"
+    ]
+  ],
+  POINTY: [
+    [
+      "  **#",
+      "- **++#",
+      " :  =###",
+      "  ++####"
+    ],
+    [
+      "   ** #",
+      "   ***#",
+      "-: ***+=##",
+      " .:   -*###",
+      "  :=+=+####",
+      "   #+##%###*"
+    ],
+    [
+      "      *  ##",
+      "     **#*#",
+      "     ****#",
+      "-    *****+=*#",
+      "-:.   ++ #--#####",
+      "  .:=     =#######",
+      "   ::=++=-*######",
+      "    -=--=* #***+==",
+      "    @%*%##@%##%%@#*"
+    ],
+    [
+      "       **    #",
+      "       **# **#",
+      "       *****#",
+      "      *****#",
+      "-     ********++##",
+      "--.:   *++**#=-=####",
+      " :..-        --*#######",
+      "   :.-=     -=########",
+      "    :: =+++--*########",
+      "      -===-+  ######",
+      "      %+=+#**%%**+*****=",
+      "      @@@@@@@@@@@@@@@@@%@"
+    ],
+    [
+      "            *       #",
+      "           **#     *#",
+      "           ***#  **##",
+      "          *****#**##",
+      "          ********##",
+      "          *******##",
+      "          ***#**#***##**###",
+      "--  :     #**##***+#+---+####",
+      "---..       +++*  ##=---*######",
+      " -...:              =--+##########",
+      "   :..:-            --+#############",
+      "    -..:==         --+##%#########",
+      "      ::: ==++*++=-:-#############",
+      "       ::-  =+*+=--=############",
+      "         --=+  --=*   ########",
+      "         ==----=  ** ###***++++=====+",
+      "        @@@#*+%@****%@@#****##%%%%%*=@",
+      "         @@@@@@@@@@@@@@@@@@@@@@@@@@%%@"
+    ]
+  ],
+  RED_LOUSE: [
+    [
+      " **++*",
+      "*==---=+=",
+      "++==-===:-+",
+      "++++-+++-++*"
+    ],
+    [
+      " +*#  =+**",
+      "* +++====+",
+      "+*==-::::=++==",
+      "+++==---==+-::-=",
+      "++++++--=++=--=++",
+      " ++*++==***+==***#"
+    ],
+    [
+      "   **#** =+++**",
+      " ***#   +=+*",
+      "*  -++++===-=++",
+      "+* -=--::::::-=+++=+",
+      " ++=-+=-::::-=++--::==",
+      "++++-++==--++-=+-::::-=",
+      " ++++++++-:-=++++=:--=++*",
+      " +++++++=--+*++*+=--++++*%",
+      "  ###%##   *#      ###%"
+    ],
+    [
+      "    +****   -++#=**#",
+      "  ++**%  ## =+=*#",
+      "+*#   =-====+*%",
+      "*%  -=*#*+=-----=+++*",
+      " *  -+---::::::::-=+++++=*",
+      " +#+=-=+=--:::::-=+++==-::=",
+      " ++++=-+=--::::-=-=+=-::::---=",
+      " ++++==+++++-:=*=-==+=-:::---*%",
+      " ++++++++++=::-=++++++=-::--=++*",
+      " +++++++++=-:-=++++++==---=+++++*",
+      "  ++******#**++*%#*###**+++***##%"
+    ],
+    [
+      "      ++****     -=+  =+**#",
+      "    ++#*#  ***# ==*+++*%",
+      "  +***#*%        +=+#%",
+      "+*#%    ----=====*#%",
+      "+#    --+##%%#*=-=----=+*++",
+      " *%  --#+-----::::::::==--+++++++++",
+      " +*% =-=--=--:::::::::::-++++++===*#",
+      "  +%+==-=++=---::::::--=++++====-::-*",
+      " ++*+++=-++=--:::::::-===+++-:::::----=+",
+      " ++=+++=-+++====--:-+#+---=+=::::::-:::-*%",
+      " ++++++==+++++++-:-==--====++=-::::---=+%",
+      " +++++++++++++++-::--=+++++++++-:::----+++*",
+      "  ++++++++++++=-::--=++++++++=-::--=+++++++*%",
+      "  +++++++++++*+==--=***+++***++=---=++++++**#",
+      "   *****####*%    *++#           #*+#####%"
+    ]
+  ],
+  RED_SLAVER: [
+    [
+      "    *#*",
+      "    +#**",
+      "     **+="
+    ],
+    [
+      "      ****",
+      "       ##**",
+      "   =  = #**",
+      "        ***+=",
+      "        *++=++="
+    ],
+    [
+      "        *****",
+      "         +*##**",
+      "          *##***",
+      "         == #***",
+      "     =     *#****",
+      "            +#++==-",
+      "            *++ ==*+=+"
+    ],
+    [
+      "           *****",
+      "           *+**#***",
+      "             *###***",
+      "             *###***#",
+      "            == ##****",
+      "   =====   ==  ##*****  +",
+      "               #*#***+=",
+      "                = ==-=-=-==",
+      "               %*+** ==*+*+=+="
+    ],
+    [
+      "               ****",
+      "               **********",
+      "               #+=**##****",
+      "                  *###*****",
+      "                 **####****#",
+      "                 =+# ##*****",
+      "         =      ==   ##******",
+      "  = =======    ==   *##******   +",
+      "                     ###*****=",
+      "                     *+#*+-*+=-==",
+      "                      == ==--=========",
+      "                    @#+=%+* ===+*=#+++*=-- -"
+    ]
+  ],
+  REPTOMANCER: [
+    [
+      "  ==",
+      "  ===",
+      " =++",
+      " *#%"
+    ],
+    [
+      "   ===",
+      "    ===",
+      "   =====",
+      "   ===",
+      " ==**#",
+      "  **@%@"
+    ],
+    [
+      "     -===",
+      "    =====+",
+      "     ======",
+      "    ==--+===",
+      "     +===",
+      "    ===+=",
+      "  ===**#*",
+      "  ==+*#%#%",
+      "  @#**@@"
+    ],
+    [
+      "      :====+",
+      "     ======+",
+      "        ====",
+      "      ==-===+==",
+      "     ====-+=-==",
+      "     =+====-",
+      "     =+===-+",
+      "    -=+++*=",
+      "   -++***#*#",
+      "   ++++*% ##@@",
+      "    #*+%@@@",
+      "@@@@%@@@@"
+    ],
+    [
+      "          ::+===+",
+      "         =-=+=====",
+      "        =========+",
+      "        -   =--+==",
+      "           =====-====",
+      "         ====-====++===",
+      "        ++=----=+++-===",
+      "        ===+===+=---===",
+      "          =======-",
+      "         ++===--=+",
+      "        ====+++=-",
+      "      --++++=***",
+      "     ++==+** ###*",
+      "    --=+ ***#*##*##",
+      "     +=++***    ##@@@",
+      "        ++* @@@@%@@@@@@",
+      " @@@@@*****@@@@",
+      "@@@@@@%@@@@@@"
+    ]
+  ],
+  REPULSOR: [
+    [
+      " :: :",
+      ".:--:--",
+      "-===="
+    ],
+    [
+      "  ::  :",
+      ":.:-::.::",
+      "..:::-::--",
+      ":-=+=+=-=",
+      "  -+  ="
+    ],
+    [
+      "   :::",
+      " :.:: : :.-",
+      ":.::--:::..-:-*",
+      "..:::--:::.-:::",
+      ":::---== =:-==",
+      " --==*= ===",
+      "   -=+   =+"
+    ],
+    [
+      "     :.:",
+      "   :.::     .-",
+      " :.::-=-.  ..:=",
+      ":..::--=-: :..::::+*",
+      "...::::--:--:..-::::",
+      ":..::::---- =:.=---",
+      " :-===+ +=  =--++",
+      "  --==+ -= =-=+",
+      "    -==     =+",
+      "       +"
+    ],
+    [
+      "         ..:",
+      "      ::.::        :=",
+      "    :..:::        ..-",
+      "  -..::::=  ::   ...:=",
+      " :...:::-= :::  :....:+:::",
+      "-...::::--+ =:: - :...--:::=+*",
+      ":...:::::---=::-   ...:=:::-",
+      ":....:::::::::::::-:...=-:::::-=",
+      "-......:::::--==   =-::=--==",
+      " :::-=====+  +=+   =-:-+===",
+      "  -:-====+**+-=  ==---+",
+      "   ---===+* =-   =-==+",
+      "     ---=++  =*   ==+",
+      "        ===+       +*",
+      "",
+      "",
+      "",
+      "                @"
+    ]
+  ],
+  ROMEO: [
+    [
+      " **",
+      " ###",
+      " +**",
+      " ***"
+    ],
+    [
+      "  #",
+      "  **#",
+      "  ####",
+      "  +**#",
+      " ++++",
+      " %*@*"
+    ],
+    [
+      "   *",
+      "  ****",
+      "   ***##",
+      "   ######",
+      "   ######",
+      "   ++***#",
+      "  ++++++",
+      "  ++* ++",
+      "   ** %*"
+    ],
+    [
+      "    *",
+      "  ***###",
+      "   **++##",
+      "    ##*####",
+      "    #######",
+      "     #######",
+      "     *#####",
+      "   =++++++*",
+      "   +++*+++*",
+      "   ++*  ++",
+      "   ***  **",
+      " @@%##@@%*@@@@"
+    ],
+    [
+      "      *#",
+      "      *#%",
+      "   ****#####",
+      "    #***++*",
+      "      *+++*####",
+      "      ##########",
+      "      ###########",
+      "       ##########",
+      "       ##########",
+      "       ##########",
+      "      ++++***#*#",
+      "    ==+++++++++*",
+      "   = ++++*+++++*",
+      "     +++** +++**",
+      "     ++*    *++",
+      "     +**     **",
+      "  @@@%#**@@@@**@@@@",
+      "  @@@%###%@@%##@@@@"
+    ]
+  ],
+  SENTRY: [
+    [
+      " -",
+      "::-",
+      " -=",
+      " ="
+    ],
+    [
+      " --",
+      "::-=",
+      " :-=",
+      " -=+",
+      "  ="
+    ],
+    [
+      "   :-",
+      "  -:-",
+      " :::--",
+      "::::--=",
+      "  ::-",
+      " ---==",
+      "  -:=+",
+      "   :=",
+      "   +*"
+    ],
+    [
+      "    :-",
+      "   -:-=",
+      "  --:--",
+      " ::::--=",
+      ":::::--==",
+      "  ..:--",
+      " -=--=-=",
+      "  ---==+",
+      "   -:=+",
+      "    :=+",
+      "    =+",
+      "    %#"
+    ],
+    [
+      "      ::",
+      "     -:--",
+      "     -:--=",
+      "    --:---",
+      "   ::::---=",
+      "  :::::---==",
+      ":.:::.:---==",
+      "  .::.:---==",
+      "     ::-:-",
+      "  -==--=--==",
+      "  -:--=====+",
+      "   =-:.-=++",
+      "    =-:-++",
+      "     -:-++",
+      "      --+",
+      "      ++*",
+      "       *%"
+    ]
+  ],
+  SHELLED_PARASITE: [
+    [
+      "   -::--=",
+      "   -==--=",
+      " = -====  =",
+      " * @@@@@@%+"
+    ],
+    [
+      "      ::::---",
+      "    -::::-==-+",
+      "    -++++=--=",
+      "  = -==+==-== ==",
+      " =    +++**    =",
+      " *#@@@@@@@@@@@#+#"
+    ],
+    [
+      "         ::::::---=",
+      "       -:::::--=--=",
+      "      -:::::::----==",
+      "      -=++===:----=",
+      "   ===--+*###*+===++==",
+      "  =   ---------==    ==",
+      "  =      =+++*       =+",
+      "  =*%@@@@@@@@@@@@@@@%++*",
+      " %%  @@@@@@@@@@@@@@@#%*#%"
+    ],
+    [
+      "             :::::::----=",
+      "          =-::::::-----=",
+      "         ::::::::--+=====+",
+      "        -:::::::::::----=",
+      "        --++===--:------",
+      "       --=*#%#%%%##=-+=+++=",
+      "    ==  ----==+==------=   ==",
+      "   =     ==---------=       =+",
+      "   =        ==++=+          =+",
+      "   =    @@@@@@@@@@@@@@@@@   =+",
+      " @*##%@@@@@@@@@@@@@@@@@@@@%*++##@",
+      "        @@@@@@@@@@@@@@@@@@@@@"
+    ],
+    [
+      "                  :::::::::---==-+",
+      "               +::::::::--:::----",
+      "             -:::::::::---=-----=",
+      "            -:::::::::----+=======+=",
+      "           -::::::::::::::-------   ++",
+      "          --:-:-:-:-:::::--------",
+      "            -**#**+*+=+-:-::-=--=",
+      "         =---=*##%#%%%%%##===+=++====",
+      "     ====+-----==*+**++==----=-=    +==",
+      "    ==     -----------------==        ==",
+      "    =        =+=---=---=====          ==",
+      "    =            ==*++=               =+",
+      "    =+       @@@@@@@@@@@@@@@@@@@@     =+",
+      "  #+=+*@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%*++*#",
+      " @@*@@%%@@@@@@@@@@@@@@@@@@@@@@@@@@@@*#**+##%@",
+      "           @@@@@@@@@@@@@@@@@@   @@@@@"
+    ]
+  ],
+  SHIELD_GREMLIN: [
+    [
+      "  --",
+      " ==-",
+      " =-=",
+      "  +="
+    ],
+    [
+      "   :-",
+      "=  =:",
+      " ===-=",
+      "  --==",
+      "    -=",
+      "  #  +"
+    ],
+    [
+      "    =::=++",
+      "=    --",
+      "==    -:",
+      "  =++=:-=",
+      "  +-=====",
+      "   =--=+",
+      "    --=-=",
+      "    =  - -=",
+      "    *  %+"
+    ],
+    [
+      "      -:-==++",
+      "=     -::=",
+      "-      =-",
+      " -=    -::",
+      "  ==+++-::==",
+      "   =-=+==-=",
+      "   +=---=+=",
+      "      --=++",
+      "     =-  -=+",
+      "     =   -  -=",
+      "     +    =",
+      "    @%    *"
+    ],
+    [
+      "          -:-=    ++",
+      "=     +++-:::-==+++",
+      "=+       -::--",
+      "==        =+--",
+      " -=         =:=",
+      "  --+      ::::",
+      "   =-=+++ =::::=+=",
+      "    =-==+++====--",
+      "      --=++==--=",
+      "    ++=-----==+=",
+      "       ==--=+++=",
+      "         ---==++",
+      "        =:=  --=+*",
+      "        --   =- -===",
+      "        =     -=   -",
+      "        =      =",
+      "    @@@*+@@@@@@=+@@"
+    ]
+  ],
+  SLIME_BOSS: [
+    [
+      "  ....=+",
+      " ::..::.:",
+      ".:+*++=:::",
+      " ===+=+--"
+    ],
+    [
+      "    .....+#",
+      "  ..........:",
+      " .:-:...-:..::",
+      "..:==*+==-:.::",
+      "::=+******+:::",
+      "  =-----===-=*"
+    ],
+    [
+      "       ...::.:#%%",
+      "     .........:=+=",
+      "    ..............:",
+      "  ...:-.....-:.....:",
+      " ..:--..::...---:.:::",
+      "....-+=###=**=--..::::",
+      " .::*#*#######*#-:::::",
+      " -:-=-++=+++++*+=-:::=",
+      "    +=-------======*"
+    ],
+    [
+      "            :::::.=%%%%",
+      "        ...........=*#%%",
+      "      :..............::::",
+      "     ...:.......:........:",
+      "   :....=.......--........:",
+      "  ..::-+:........-=-.....:::",
+      " ...:-:..:--==.-...--::.:::::",
+      " .....+*++###*-#**===:...::::-",
+      " ...-=##**########**#*:.::::::",
+      " :.:-+*=*#******#*###*=-:::::",
+      "  *-::::=----===--+=+=-::::-+",
+      "      #*+===============+#"
+    ],
+    [
+      "                            %#%%%%",
+      "             ..............:*%##%%%",
+      "           ..................-+*#%%",
+      "          .....................:::::",
+      "        :............................:",
+      "       :....::..........:.............:",
+      "     :......=:..........-=.............:",
+      "   :......:++............==:...........::",
+      "  :...:--+*=..............-++-:.....::::::",
+      "  ....:--:.....::---:.:.....:-=-::..:::::::",
+      " ........:-++:######=:+#-+-:........:::::::-",
+      " .......:*##*:######*-*####*-#*-.....:::::::",
+      " :....::+####+#############*=###=:..::::::::",
+      "  ...--:*#*#####################+--::::::::-",
+      "  :..:=-#*:+****+*********=####*-++::::::::",
+      "    =:.:::::=---:=-===+=-=-*+=+-+-:::::::-*",
+      "    @@@*+---::::::::::::::::::--------=+%@",
+      "                            @@"
+    ]
+  ],
+  SNAKE_PLANT: [
+    [
+      "  -:",
+      "  -=",
+      ": :--",
+      " *++*#"
+    ],
+    [
+      "    :.",
+      "   ---",
+      "   :-- -",
+      ":: :::-",
+      "  ====+*+",
+      " #**+*##"
+    ],
+    [
+      "       ..",
+      "     ---    :",
+      "    :-=--   :",
+      "    ::-==  :",
+      " -  - :::-=   =",
+      "::  :::--:",
+      ":  +--====*+=-",
+      "  @++++++***#",
+      "  ******###"
+    ],
+    [
+      "         ....::",
+      "        --     :",
+      "      :-----    :",
+      "      :-=---    :",
+      "  ::::-:-==+   :",
+      "  -   - ---:::-   =",
+      "  -   -:::::-=     =",
+      ":::   :::--::- :-  =",
+      "::   ---====-+*=--",
+      "    ++=====++***%",
+      " @@#*++++++****%#%",
+      "   **###%%@@"
+    ],
+    [
+      "              .....::",
+      "              ...:    ::",
+      "           =----        ::",
+      "         -:-------       :",
+      "         ::===----       :",
+      "         -:-=====-=      :",
+      "     ::: --::--===      .",
+      "   :-   :  --====     ::",
+      "   -     :   --=-: .::-+++===",
+      "   -     :- :::::::-++       ==",
+      "    -    --:::::::::-",
+      "::::-    :::::---:::-         =",
+      ":::.    :::--=====-:-  ------==",
+      "::    + =:-======+===**   --",
+      "      +++=========++*****@",
+      " @@@@@#+++++==+==+******###@@",
+      "  @@@#++++**++++*##****#@%#@",
+      "     +****#*#%#%@@@%@@"
+    ]
+  ],
+  SNEAKY_GREMLIN: [
+    [
+      "   =*+-",
+      "    ***",
+      "     ***",
+      "    # %"
+    ],
+    [
+      "    ==**=--",
+      "      ++*",
+      " -     #**+",
+      "     +##***+",
+      "       ##**",
+      "      %% @%"
+    ],
+    [
+      "      =-=+**+-:--",
+      "      =+ ****++==",
+      "         +=+=**",
+      "  :        ##**+",
+      "   :-      ##***++",
+      "     :-=+###**+**+",
+      "            ******",
+      "           #%   *",
+      "          %%@@ @%%"
+    ],
+    [
+      "         --=+****-:---",
+      "        ====****+==---=",
+      "            ***++**",
+      " :          *=*+=***",
+      "  :-          ###****",
+      "   :::          #***+++",
+      "     -::==-######*****+*",
+      "          *=##  **++***+",
+      "                ********",
+      "               **    *#",
+      "            @%##@@@@%##"
+    ],
+    [
+      "             =--=+ #*****=------",
+      "            =----=******+-:::::--",
+      "            ==+*++******+==+===-+",
+      "                  **********",
+      "                  *--**-:+**",
+      " :.-               ++********",
+      "   :::              #####******",
+      "     -                   #***+++",
+      "      ::-              ##*******++",
+      "        ::  +--     #####********+*",
+      "          ::- +==*##### ***++****++",
+      "                        ***+++***+=*",
+      "                       ****++******",
+      "                      #**********",
+      "                      *#       #*",
+      "                 @@@##*%@@@@@@%*%%",
+      "              @@@@@@%@@@@@@@  @@#%@"
+    ]
+  ],
+  SNECKO: [
+    [
+      "   ::--",
+      "   :---",
+      "    :----",
+      " *++====+"
+    ],
+    [
+      "      :::-",
+      "    :::---",
+      "    :: :--",
+      "      ::--=--",
+      "    -=::---:-+",
+      " *++++*+==+++%"
+    ],
+    [
+      "          :::::",
+      "        :::----=",
+      "      ::::: =--",
+      "      :::- ----",
+      "       -   :-:=",
+      "          ::-:-==--:",
+      "       -=-::-::::::--",
+      "  ========:-------:=%@",
+      " *##****+##++++***-*#@"
+    ],
+    [
+      "              :::::",
+      "            ::::----",
+      "         :::::-==---",
+      "        ::::-:- =--=",
+      "        ::::-  ----",
+      "        ---   ::---",
+      "              ::-:-    -",
+      "             ::--::-=--:-::",
+      "         --=-::--:-::::.:--",
+      "       ==--=-::--------::=*",
+      " ++++===++=+%=------====-%@@@@",
+      "        #**%*%@@%%% @%**-**@@"
+    ],
+    [
+      "                     :::::::-",
+      "                   -:::::::::-",
+      "                  :::::-------",
+      "              :::::::-===----=",
+      "             ::::::::-  ==---=",
+      "            -:::::-:-   ==---+",
+      "            :::--.--   --=--=",
+      "            -::::-    -:-=--=",
+      "             --      :::--:-+",
+      "             =       .::--:-+",
+      "            +       :.::=::-=+=====--::",
+      "                   :.::--:::------::---:",
+      "             ----=-.:::--::::::::::.:--:-",
+      "             -:-==-::::--::-::----:::---+",
+      "           ====-=+=:::--=----------::-=#@@",
+      "  ============++-#%+----------------:*@@@@@@@",
+      " %#%@@@#*******==+#*%*++++++++****#=:*##@@@",
+      "              *@@@             @#*%@+=#+#@"
+    ]
+  ],
+  SPHERIC_GUARDIAN: [
+    [
+      "     :",
+      "-:.::",
+      "::--="
+    ],
+    [
+      "      ::",
+      " :::::",
+      ":-:..:-",
+      ":::---",
+      "  -="
+    ],
+    [
+      "         ..:",
+      "    =     -",
+      " -::..:::",
+      ":--::..::-",
+      "-::.:.:--=",
+      " :::=-=-=",
+      "   --==",
+      "",
+      "  @@@@@@@"
+    ],
+    [
+      "             ...:",
+      "             :::-",
+      "    ===",
+      "  -::....:::-",
+      ":--:::.....::-",
+      "-.:-::::..:::-",
+      "---:..:.::---=",
+      " :...:=-----=+",
+      "  -===-=====",
+      "",
+      "",
+      "    @@@@@"
+    ],
+    [
+      "                   .....-",
+      "                   ...:.-",
+      "                    ----=",
+      "       --=",
+      "    =---::::::::-",
+      "  --:.........:.::-",
+      " :=:-:..........:::=",
+      "=.:--==-:::....:::::",
+      "=:.:-::.:::...::::--+",
+      "----::..::..:::---==+",
+      " :.......:--:----===",
+      "  ::...:-==-===--==",
+      "   --=+==--======",
+      "      -:-=====",
+      "",
+      "",
+      "",
+      "  @@@@@@@@@@@@@@@@@"
+    ]
+  ],
+  SPIKER: [
+    [
+      "==++",
+      "++++*",
+      "++*+"
+    ],
+    [
+      "===+++",
+      "=+++++*",
+      "=++++*#",
+      " ++*+*"
+    ],
+    [
+      "      ++*",
+      "=====++++",
+      " =+++++++**",
+      "==++==+++**",
+      "  ++++++*#",
+      " ++++**+*",
+      "       +"
+    ],
+    [
+      "        +=*",
+      "======+++++*",
+      "+++++++++++*",
+      " =++++=+++=***",
+      "==++====+++**#",
+      "  ++**+++++*#",
+      " ++==++++++*",
+      " ++******++*"
+    ],
+    [
+      "             +=*",
+      "          *+++=+*",
+      "=========++++++++*",
+      " ++++++==++++++=+*",
+      "  +++++++++++++=+**",
+      " =-=++++====+++=+****",
+      "===+++=======+==****",
+      "*++++***+==+++==*##",
+      "    ++++****++++**#",
+      "   ++=++++++++++**",
+      "  ===++++****+++**",
+      "   *****##*##+++*",
+      "              +*"
+    ]
+  ],
+  SPIKE_SLIME_L: [
+    [
+      "  ==+=+++",
+      "+++======++",
+      " ++++++++ +"
+    ],
+    [
+      "    +=++++++",
+      "  ++==+=====++",
+      "++++++=+======++",
+      " +++++++++++++ ++"
+    ],
+    [
+      "      ++++++++++",
+      "    +===========+=*",
+      "  ++++==+==========++",
+      "*+=++++++==+========+++",
+      " ++++==++++====+===+**++**",
+      "          ++++***#"
+    ],
+    [
+      "         +++++++++++",
+      "      =+========++===+==#",
+      "     +======+======+=+=+*",
+      "   +++++==++=============++++",
+      " ++=+++++++===+++==========+++#",
+      " ++++=====++=++====++=====+***++#*",
+      "   *++++++++++++==+++++++*   ++*#"
+    ],
+    [
+      "             +++++++++++++",
+      "          ++=======+++=++==++*",
+      "        ====================+===*",
+      "       ++=======+========++=+==++*",
+      "    +++*++=====++=================++*",
+      "+#+++++++*++=+++====================+++=*",
+      " +++==+=+++++======+++====+=========++++*%",
+      " ++++++=======++=++======+++=======++***+++#*#",
+      "   **++++++++++++++++=====++++++++*#   ++++*",
+      "                  *++********#"
+    ]
+  ],
+  SPIKE_SLIME_M: [
+    [
+      "  =======*",
+      " =========+",
+      "==========+*"
+    ],
+    [
+      "   ===========",
+      "   ==========+",
+      " ==+============*",
+      "================+#",
+      "  ++++++++++++*"
+    ],
+    [
+      "     =+========+++==",
+      "     ===============%",
+      "    +==============+#",
+      " ====+=-==+============#",
+      "========================+",
+      "++====================++*",
+      "   #*+++++++++++++**#"
+    ],
+    [
+      "          ==========++",
+      "      ====================#",
+      "      ==================-+%",
+      "     +====================*",
+      "  ====++=--=++================#",
+      "===============================+*",
+      "+===============================*%",
+      " +++=======================++**#",
+      "     #*******++++++++++*###%"
+    ],
+    [
+      "              ============+++",
+      "        ===++=================++==-*%",
+      "        +--======================-=#%",
+      "        ========================-=+%%",
+      "       +===========================#%",
+      "    ====+++=========================+++++",
+      "  =======+++---=+++=====================+#",
+      "==========================================++",
+      "============================================#%",
+      " +======================================++*#%",
+      "   *+++========================-====+**%%%",
+      "        #**********+++++=+++++**###%%",
+      "                      %%%%%%"
+    ]
+  ],
+  SPIKE_SLIME_S: [
+    [
+      "     =+",
+      "   ======",
+      " +========*",
+      "   %%###%"
+    ],
+    [
+      "        =+",
+      "      ======",
+      "    =========+",
+      "  ==+=-========+",
+      "  #*++++++++++*%"
+    ],
+    [
+      "            =+",
+      "           ===+",
+      "        ==========",
+      "      +============+",
+      "    ==+===============",
+      "   =====---===========+",
+      "   @#*++++++++++++++*%@"
+    ],
+    [
+      "                ++",
+      "               ===+",
+      "             =--===+++",
+      "          +============+",
+      "        +===============+",
+      "      ++==================+",
+      "    +===++----===============+",
+      "    +=======================++@@",
+      "   @@@#*+++++++++++===+++*#@@@",
+      "                @@@"
+    ],
+    [
+      "                      ++",
+      "                    *===+",
+      "                   +=-===+*",
+      "                 +=--======++*",
+      "              *==---==========+*",
+      "            *+=-================+",
+      "           +=====================+*",
+      "        +++========================++",
+      "      =====++=--=======================+",
+      "     +=====+++=:::--=++=================+",
+      "   @@#+=============================++++#@@@@",
+      "    @@@@%#*+++++++++++=========+++*#@@@@@",
+      "             @@@@@@@@@@@%%@@@@@@@@"
+    ]
+  ],
+  SPIRE_GROWTH: [
+    [
+      " ======",
+      "==    ==",
+      " =   ==+",
+      " +*#+=* +"
+    ],
+    [
+      "   =======",
+      "  ==   ====",
+      "===     ===",
+      "  =+   ===+",
+      "  =   ===+  +",
+      "  *+ #+++# **"
+    ],
+    [
+      "      +=======",
+      "   ============+",
+      "=  ==       =====",
+      "====         ====",
+      "            =====",
+      "    ++     ====++",
+      "   =+     ====+   +",
+      "   ==+   ====+*   ++",
+      "   @**%@#**++*#@@%*#"
+    ],
+    [
+      "        ++===++",
+      "     ==============+",
+      "    ====     =======+",
+      "=  ====          ===-=",
+      "======           =====",
+      "                ======",
+      "               ======+",
+      "    +=++=    ======++",
+      "    ==      ======+*   ++",
+      "    ==+    ======+**    +*",
+      "     +=+  #+=====+*%   =+",
+      "    @%#%@@@%####*##%@ @##"
+    ],
+    [
+      "               ===+",
+      "         ++++==============+",
+      "       +=====================+",
+      "      +=====       ===========+",
+      "+    =====              =====-==",
+      "=+   =====               ==-===-=+",
+      "========+                 =======",
+      "  =====                  ========+",
+      "                        =========",
+      "                       ========++",
+      "         ++          ==========+",
+      "      +==+++=       =========+++",
+      "     +==+   =      ========++*     +",
+      "      ===         =========+++      ++",
+      "       ==+*      =========+***      ++",
+      "       +===*    +========++*#      =+*",
+      "     @@%***#@@@@#*+++++++++**%@@@@#++#",
+      "                @@@%%%%####%%@   @@%%@"
+    ]
+  ],
+  SPIRE_SHIELD: [
+    [
+      "     ===-",
+      "   +**+==",
+      "  **** +=",
+      " *****#"
+    ],
+    [
+      "        =-=-:",
+      "       ++==--",
+      "    +*****+==",
+      "    **++  *==",
+      "   *****",
+      "%#*###*###@"
+    ],
+    [
+      "            -=-+=-",
+      "            =-==--=",
+      "         *+**===---",
+      "      *+*****#*====",
+      "      **+*+* *#+==-",
+      "     ******      =",
+      "    ********",
+      " *************",
+      "%####%#######%%@"
+    ],
+    [
+      "                ---  *=--",
+      "                =+=--+--::",
+      "              ++*=====-===",
+      "             *+ #*====---:",
+      "         +********#*==-===",
+      "        *++*********#=++--",
+      "        ***++++*   *#==+=",
+      "       ****+**+        ==",
+      "      +*********",
+      "     *****#*******",
+      "  *****************#",
+      "@%%####%#####*####%%%@@"
+    ],
+    [
+      "                        ---   **==--",
+      "                        -===-:++-=--:",
+      "                        =+=--:==---::-",
+      "                     +++*--=====--==+-",
+      "                    ++***+==========-:",
+      "                  **+* ###*=--==-:----",
+      "              +****+***+**##*-==--====",
+      "            *++*************##+=+=*+--",
+      "            ++*+***** +*#*+**##-===---",
+      "           *****+++++**     *##=-++=-",
+      "           *****++**++           ===",
+      "          ************            -",
+      "         +*************",
+      "        **++************",
+      "    *********#*#**********",
+      "  **************************#@@",
+      "@%#####*######****#*****####%%@@@@",
+      "  @@@@@@@@@@@@@@%@@%%%@@@@@@"
+    ]
+  ],
+  SPIRE_SPEAR: [
+    [
+      "        +",
+      "----    *",
+      "      ***",
+      "     #*#*#"
+    ],
+    [
+      "            +",
+      "  ---:-=    *+",
+      "--=         **",
+      "          ***#",
+      "        ******",
+      "    @@ %##%%###"
+    ],
+    [
+      "      :: -  *    *++",
+      " ::----:-==       **",
+      ":--==             **",
+      "                ***#",
+      "              *****",
+      "            *******+",
+      "       @  %##########%@"
+    ],
+    [
+      "                    ****+*",
+      "      -=:::---*****    *++",
+      " :::-------= =          **",
+      ":---==-                ***",
+      "                      ****",
+      "                   *+****#",
+      "                 ++***+**",
+      "                ********++*",
+      "             @#***########*#%@",
+      "    @@@@@@@"
+    ],
+    [
+      "                                          ****",
+      "                               +++******",
+      "           ::    -      +*******+++",
+      "        -==-:::-=:=*****       **++",
+      "   :::-------:-=  =              *+",
+      ":::----=-==:--                  ***",
+      "----                           *****",
+      "                             *****#",
+      "                           ++*****#",
+      "                         *****+***",
+      "                       ++*********",
+      "                     ******+**#*++++",
+      "                   ******************#@@",
+      "         @@@@@@@@@@%#%%%%@%@@@@%%%%%%%%@"
+    ]
+  ],
+  TASKMASTER: [
+    [
+      " **",
+      "++**",
+      " **#*",
+      " +#+"
+    ],
+    [
+      " ***",
+      " *****",
+      "+*+***",
+      "  **#*",
+      " ******",
+      " ** #+"
+    ],
+    [
+      "  ****",
+      " **+***",
+      "    +****",
+      "=++++****",
+      "  ***####",
+      "  #****#**",
+      "  ####****",
+      "  =+* ++*",
+      "  **   **  #"
+    ],
+    [
+      "  *****",
+      "  ******#",
+      "  **+******",
+      "      +*****",
+      "==+  +******",
+      " ***+******#",
+      "    **######",
+      "   #*******+*",
+      "  #######*# *",
+      "   ++***++*#",
+      "   +=    *=   #",
+      "  #+*    #*%"
+    ],
+    [
+      "    * ***+",
+      "   *****+*#**",
+      "  *****+***##",
+      "   ***++*******",
+      "    *+*********++",
+      "        *++**++**#",
+      "==      ++********",
+      " =+++++++**+**+***",
+      "  *****+******####",
+      "       ###########",
+      "      ************#",
+      "     #*#########*++",
+      "    #############*+##",
+      "    ########*+++##*",
+      "    ==++++++++++##          #",
+      "     ==       +==  ###      #",
+      "   %*==@@@@@@@*==#    #%%###",
+      "    #%%"
+    ]
+  ],
+  THE_CHAMP: [
+    [
+      "  +++",
+      " *++++*",
+      "##*==-+",
+      "####**+"
+    ],
+    [
+      "    =+",
+      "   +++++++",
+      "  *+++++***",
+      "   #*+** ++",
+      "####+=-=--+",
+      "###%##@*%%"
+    ],
+    [
+      "      ==+",
+      "     ++++* +*",
+      "    *+**+*+++++",
+      "    *+++++++++**",
+      "    **+*++++#*+++",
+      "    *##=++**  =++",
+      "######+---===  +*",
+      "####*#**# ===:-++",
+      " ####%###@@**@%"
+    ],
+    [
+      "        ---*",
+      "       +++=+*",
+      "       +++****++++=+",
+      "     **+++++*++++=+*",
+      "     *+++=+*++++++**",
+      "      *++**+===******",
+      "      *##+++***# +++++",
+      "  ##  ###===+*+=  =++*",
+      "########=--::---=   +*",
+      "#####**#+*#  ==--:--+*",
+      "############  #+#   +",
+      "  ###%%%%##%@@%*%@@@"
+    ],
+    [
+      "             ----",
+      "           ++==++*#",
+      "          =++++==+*#",
+      "           +++++****++++*++=",
+      "         **++****+**++++++=+++",
+      "        **+++++=++*++++=+==+*",
+      "       *#++++==++*++=++++****#",
+      "        #*+++++++++++=****+****",
+      "        *#*==+**+++===+*#**+***+",
+      "         *###*+++*****#   +++++++",
+      "        **### +=++++**#    ==++++",
+      "   ####  #### -===++*+==    +++**",
+      " ###########=-:::::-====+    +=+*",
+      "############++++-----:::-::- =+*#",
+      "#######*+*##+**#    *+===---:=*++",
+      "#######%%%#%##*###    ++#   =*=+",
+      "  #############*#@@@@@*+#@@%%",
+      "     #%%%%%%%%%%@@@@@@#*#@@@@@"
+    ]
+  ],
+  THE_COLLECTOR: [
+    [
+      "  ##*",
+      " *##*",
+      " *#**",
+      " #"
+    ],
+    [
+      "    *#*",
+      " = *#%**",
+      "  **##**",
+      " +*##***#",
+      "  *#*+",
+      "  #  +"
+    ],
+    [
+      "      *#**",
+      "  =  +#%%**",
+      "  =  *#%%***",
+      "  =*#*#%#***",
+      "   +**#*****#",
+      "  +**#%***#**",
+      "   +###+*%  +",
+      "   **  =#",
+      "   #   ="
+    ],
+    [
+      "        *#*+",
+      "       +#%%***",
+      "  === **%%%%+**",
+      "   =  **%%%#+**",
+      "   =+#**%%%****",
+      "   +*#*#%#******",
+      "  +++*##%****#**@",
+      "   +*####***###+#",
+      "    +**#*=+#",
+      "    **#  =*",
+      "    *#   =*",
+      "         =+"
+    ],
+    [
+      "            ***++*",
+      "           **#%%*+**",
+      "     +    *+#%%%%*+**",
+      " === ==   **#%%%%%+***",
+      "   ===    *+#%%%%%+***",
+      "    =+   **+#%%%%#+****",
+      "    =++  **+#%%%%******",
+      "     ++##***#%%%*******",
+      "      + #**##%**********",
+      "     =++**##%#+*****#***#@@",
+      "    +****###%#*****###**#",
+      "     +* ####%*****#   #++%",
+      "      +*#*##**==*#%     +",
+      "     ++*****##==##",
+      "      ***#    =+#",
+      "      *##     =*",
+      "      ###     =+",
+      "              =="
+    ]
+  ],
+  THE_GUARDIAN: [
+    [
+      "  === =",
+      " =  +* =",
+      "=       +",
+      "   +   *"
+    ],
+    [
+      "    ==++ ==",
+      "   == =+ -=",
+      "  -   *** ==-",
+      "===   + +   +=",
+      "    =     = =",
+      "   ***    +*"
+    ],
+    [
+      "       ==     =",
+      "    =+=+ +=++ ==",
+      "    ===+  =*  -=-",
+      "   -     ****  =+--",
+      "== -     +**+    +",
+      " = =   +=    =   =+==",
+      "      ==      +=  ==",
+      "       =       +",
+      "    #+**#     #*##@"
+    ],
+    [
+      "         -==",
+      "        =-=+++=++++==",
+      "      =*==+  ===   -=-",
+      "     +===+    =*   -+--",
+      "    ==        **#    =++-",
+      " =  -=      ** ***   ===-=",
+      "=== ==      ++ *+=     **",
+      " == =     +=      =    == ==",
+      "        ==         +=   =+=",
+      "         +          +=",
+      "         +=         +=",
+      "      #***##%       +***@@"
+    ],
+    [
+      "              ====",
+      "              -===         =+==",
+      "            -=-=* +++=+=+++ +===",
+      "         ==#== +   +===+    -==+-",
+      "         = =-=++    ---*    --* --",
+      "        +=-+=        =#*#   =-*=-=",
+      "       -= =           **#      ===# -=",
+      "       -+         #*##**##*    ==++---",
+      "  =+  --          #**  ****     =-=+=-",
+      " ===   =          =++***++=        **",
+      " ===+ ===        ==+     +==       ++ #*==",
+      "               +==         +=      =-= ===",
+      "             ===             ++     ==++=",
+      "            =+=               ==      ==",
+      "              +=               =",
+      "              +=               =",
+      "         +==++=+**%         @%+=++++",
+      "          #      @%           #%@@@#@@@@"
+    ]
+  ],
+  THE_MAW: [
+    [
+      "-=====+",
+      " **++++",
+      "++=+==++",
+      "   *+"
+    ],
+    [
+      " -=====  =",
+      " ++++===++",
+      "  ***++=+++",
+      "=++==+=+=++",
+      "   +* =",
+      "    * +"
+    ],
+    [
+      "  =======",
+      " -=-==========++",
+      "  +*++++====++",
+      "    ****++===+*+=",
+      " ++**++++++===++",
+      "=+=+=======+==+=+",
+      "   +=+** ==     +++",
+      "       * =",
+      "      *# +"
+    ],
+    [
+      "   ==+=====",
+      " -:=-===++===== ===++",
+      "  ++=============+++",
+      "   +***+++=====++",
+      "     ****#++=====+**+=",
+      "   ++*****+**+====+++",
+      "-=++**=====+======+",
+      " ++=+==++++===++==+++++",
+      "     == **  ==        ++++",
+      "      +  +* =",
+      "        +* ==",
+      "        %#  #%"
+    ],
+    [
+      "       +======+",
+      "  -====+=+++======",
+      " :-.--=:====+++==============+++",
+      "  -+*+-==-=================++*",
+      "   =+***++=-============+++*",
+      "     +*******++========++",
+      "       ******##*=+=======+*#**",
+      "        ******##+#++======++ +==++*",
+      "     ++********++*+*++======+++",
+      "-=+++****+====++=++++======+",
+      "=+++-=+======+=======+====++===+",
+      "  ++++++==++++++++===+++====+++++++",
+      "      *+==** **#   ==           *++++++",
+      "         =   ***  ===",
+      "              +* ==",
+      "             +*  ===",
+      "            #**  #+*"
+    ]
+  ],
+  TIME_EATER: [
+    [
+      "  +++**",
+      " -=**+*",
+      " : **=**",
+      " *+**+**"
+    ],
+    [
+      "     +*+",
+      " -:-++*+**+",
+      "  -=+***=**",
+      "  -  ***-***",
+      "  .-****=***",
+      "  #+**##+***#"
+    ],
+    [
+      "       =  +*",
+      "  :  +*++*++***+",
+      "  =:::+++*+++**+",
+      "  =--=******+++**",
+      "   ==+++****==***",
+      "   -   *****-+****",
+      "  :..  *****-*****",
+      "   +==+*****-******",
+      "    #*######*+***##%"
+    ],
+    [
+      "             *+*",
+      "   :   + +=***+*** *",
+      "    ::-=+*=++*=+****+",
+      "  :=::::+++**+++++**+",
+      "   +-:-+*****+**+**+*#",
+      "     --+++******=-+****",
+      "    ==    ******=-*****",
+      "    :-   #******-=******",
+      "   :..:  *******-+******",
+      "    :: +********-*******",
+      "   @#+===+******-+*******",
+      "         @@@%%%%%+++**#%%%"
+    ],
+    [
+      "                    ++*",
+      "              =+  ***+**",
+      "     :    =***+=*****=*******+",
+      "     :   -=+***=+++*+=+******++",
+      "      ::..:=+++=++**=+++++***++",
+      "= --==:::::-***+****++++*****+*",
+      "    +==:--=+***+***++*******+*##",
+      "     -  - +****+***+***+--++*****",
+      "       ====++=+*********-:=****+**",
+      "      ==       ***#*****--+*******",
+      "       =      **********:-+*******",
+      "     :.:::    *********+:=********",
+      "    -:...:=  **********+:+**#*##**",
+      "     :.:::  ***********=-**********",
+      "       *  +++**********=-***********",
+      "    @%**=---=+*********+-+**********#@",
+      "       @@@@@@@@%%%%%%%%#*==++=**##%%#%@@",
+      "                      @@@@%#%@@"
+    ]
+  ],
+  TORCH_HEAD: [
+    [
+      "  :.-",
+      "==---",
+      " =++=",
+      "  ==="
+    ],
+    [
+      "    ..",
+      "===-..=",
+      "==  +=",
+      "  =+++=",
+      "   ++=",
+      "  += -"
+    ],
+    [
+      "       ..=",
+      "    =-...-=",
+      "=+= =-...:+",
+      "-==  ===-=",
+      "   + =++=-",
+      "   ==++++=",
+      "   + ++++=",
+      "   +-=++-=",
+      "   + == -="
+    ],
+    [
+      "          ..=",
+      "        -...:+",
+      "     -=-.....==",
+      "-++=+ =-.....=",
+      "-=+=+  ==----=",
+      "    =   =**=-",
+      "    +  +++++-=",
+      "    ==++++++==",
+      "    ==++++++==",
+      "    + =+++++==",
+      "    + -=+*=--=",
+      "    +  ==  -="
+    ],
+    [
+      "              :..",
+      "            = ....=*",
+      "        =   :.....:+=",
+      "       --= :.......-+=",
+      "==   =  -==:.......-++",
+      "-=++==+  == :.....:==",
+      "=-++==+   ====-::-==",
+      " ==  ++       ***",
+      "     ==     =+**=--",
+      "     ++   +++++++=--",
+      "      + =+++++++++==",
+      "     --==+++++++++==",
+      "      =+  ++++++++==",
+      "      +   ++++++++==",
+      "      +  -=+++**=-=",
+      "      +  -===  =---=",
+      "      +   ===   --=+",
+      "      *+ --==   --="
+    ]
+  ],
+  TRANSIENT: [
+    [
+      " %    %",
+      " %%%*%%%",
+      " %%%#%%%",
+      " %  %  %"
+    ],
+    [
+      " %%      %%",
+      " %    #  %%%",
+      "  %%%#*%%%%",
+      "  %%%%#%%%%",
+      " %%  %%%   %",
+      " %%   %@  %%@"
+    ],
+    [
+      "  %%          %",
+      "  %%         %%%",
+      " %     %%#%%   %%%",
+      "  %%%%%%*+#%%%%%",
+      "     %%%#*#%%%",
+      "   %%%% %#%  %%%%",
+      " %%%    %%%     %%",
+      " %%     %       %",
+      "@%@%%@@@@%@@@@@@%@@"
+    ],
+    [
+      "   #%%             %%",
+      "   %%             %%%",
+      "  %%              %%%%",
+      " %%       %%#%%%%    %%%%",
+      " %%%%%%%%%##*#%%%%%%%%%",
+      "        %%#*-##%%%",
+      "      %%%%%#*#%%%%%%",
+      "    %%%%%  %#%%    %%%%",
+      "  %%%%     %%%%       %%%",
+      "  %%       %  %       %%",
+      "  %%%       %        %%",
+      "@@%@%%@@@@@@%%@@@@@@%@%@%@"
+    ],
+    [
+      "     %%%%                   %",
+      "    #%%                    %%%%",
+      "    %% %                  %% %%",
+      "   %%%%                    %%%%",
+      "  %%                          %%%%%",
+      "  %%%%%%%    %%%#%*%%%%%%%%%%%%%%%%%",
+      "  %%%%%%%%%%%%%###*##%%%%%%%%%%%%%",
+      "        %%%%%%%##-:*##%%%%",
+      "           %%%%%#*+##%%%%%%",
+      "         %%%%%%%##*##%%%%%%%%",
+      "       %%%%%%%  %%#%%%     %%%%%",
+      "     %%%%%%%    %%#%%%      %%%%%%",
+      "   %%%%%%       %%%%%%          %%%%",
+      "  %%%%          %%  %            %%%",
+      "   %%%           %  %           %%",
+      "    %%%           %           %%%%",
+      " @@%%%%%%  @@@@@@@%%@@@@@@@@@@%@%%@%@@",
+      "@@%@@@%@%@@@@@@@@@@%@@@@@@@         @"
+    ]
+  ],
+  WRITHING_MASS: [
+    [
+      "   ==++=++",
+      "  ==++=*+++",
+      " ++++*+++++"
+    ],
+    [
+      "     =+=++++=++",
+      "    =+++**+++++",
+      "   ====#-:*++*=+",
+      "   ++++****+=+=+",
+      "  *+***++*++*****"
+    ],
+    [
+      "       =++=========++=",
+      "      =+===++++=+*==+",
+      "     ===+++##**+++**++",
+      "     ===+=#+::=#++*++=+",
+      "     +====**+=*#+++*+=+",
+      "   +++++****++++++==*=+=",
+      "  ****#***+++**+++*#*+***"
+    ],
+    [
+      "          =++===========+ +=",
+      "         ==++=++++=*++*+=++++",
+      "        =+++===+++=++==++=++",
+      "       ===++++*%#***++*+**+++",
+      "      ====+==##=::-+#++*++++=",
+      "      +======##=::-+#+++*#+=++",
+      "      ++=++=++**####*+*+=++==+=",
+      "    ++++++******+++===+=++++=++",
+      "  #*#***%***++++++*++++**#**+*+**"
+    ],
+    [
+      "              ==++====  =======",
+      "            ==+++======++=+===+===+++=+",
+      "           ==+=++===+*=*=+*+++**===+++",
+      "          ==+++=====+*++=+=====**+==+=",
+      "         =====+*=++*#%%%#*+*+*++*#**+++=",
+      "         ===+=++=+*%#+=-=+#*++***=*++=+=",
+      "         ===+=+==+%#=:...-=%%+=*+*++===+",
+      "         =====+==+#%*-:::=*%*+++=*#*==++",
+      "         ++=++==+=+**######*+++*++++===++",
+      "      ++++=+++**++*****++++*=**=-==+*==*==",
+      "      +++=+===*+%***++++*+======+++++==++",
+      "   #**%**+#@#+**++++++++++++++++*#%#*+***+***",
+      "                             %"
+    ]
+  ]
+};
+var MONSTER_TINTS = {
+  ACID_SLIME_L: "#bdf043",
+  ACID_SLIME_M: "#c2fb4f",
+  ACID_SLIME_S: "#bdf353",
+  AWAKENED_ONE: "#148aad",
+  BEAR: "#965f2b",
+  BLUE_SLAVER: "#306996",
+  BOOK_OF_STABBING: "#8c7999",
+  BRONZE_AUTOMATON: "#b9a75b",
+  BRONZE_ORB: "#b2a35b",
+  BYRD: "#88966f",
+  CENTURION: "#928f96",
+  CHOSEN: "#368796",
+  CORRUPT_HEART: "#587998",
+  CULTIST: "#3e749d",
+  DAGGER: "#69cb25",
+  DARKLING: "#969683",
+  DECA: "#fa8f2d",
+  DONU: "#75bf71",
+  EXPLODER: "#8cae61",
+  FAT_GREMLIN: "#c17a57",
+  FUNGI_BEAST: "#8a9681",
+  GIANT_HEAD: "#96b59a",
+  GREEN_LOUSE: "#bec500",
+  GREMLIN_LEADER: "#98723e",
+  GREMLIN_NOB: "#ac3233",
+  GREMLIN_WIZARD: "#616796",
+  HEXAGHOST: "#ba599a",
+  JAW_WORM: "#278c9f",
+  LAGAVULIN: "#8f9676",
+  LOOTER: "#918a96",
+  MAD_GREMLIN: "#9d3e41",
+  MUGGER: "#968f7d",
+  MYSTIC: "#c5b3ac",
+  NEMESIS: "#81983a",
+  ORB_WALKER: "#859a4e",
+  POINTY: "#984e30",
+  RED_LOUSE: "#d37d3f",
+  RED_SLAVER: "#984357",
+  REPTOMANCER: "#ba6a34",
+  REPULSOR: "#bec66a",
+  ROMEO: "#965a5a",
+  SENTRY: "#b3b27a",
+  SHELLED_PARASITE: "#968d4c",
+  SHIELD_GREMLIN: "#9387b7",
+  SLIME_BOSS: "#a4ec00",
+  SNAKE_PLANT: "#a1aa38",
+  SNEAKY_GREMLIN: "#a24278",
+  SNECKO: "#a0bf46",
+  SPHERIC_GUARDIAN: "#c7b39d",
+  SPIKER: "#af555d",
+  SPIKE_SLIME_L: "#5a8c96",
+  SPIKE_SLIME_M: "#629696",
+  SPIKE_SLIME_S: "#659694",
+  SPIRE_GROWTH: "#54968c",
+  SPIRE_SHIELD: "#7b8796",
+  SPIRE_SPEAR: "#767896",
+  TASKMASTER: "#b63031",
+  THE_CHAMP: "#73968f",
+  THE_COLLECTOR: "#2e9691",
+  THE_GUARDIAN: "#967f46",
+  THE_MAW: "#5b8696",
+  TIME_EATER: "#964c83",
+  TORCH_HEAD: "#93a76b",
+  TRANSIENT: "#555d96",
+  WRITHING_MASS: "#8f9652"
+};
+
+// src/cli/render/art.ts
+function norm(rows) {
+  const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  return { rows: rows.map((r) => r.padEnd(w)), w, h: rows.length };
+}
+var ART_CAMPFIRE = norm([
+  "     (   (",
+  "    )  )  )",
+  "   ( ( ( (",
+  "    \\ \\|/ /",
+  "     \\\\|//",
+  "  ===--o--===",
+  "   //     \\\\"
+]);
+var NEOW_TIERS = [
+  norm([
+    "   .-~~~~~~~~~~~~~~~~",
+    "  /   .-.   o      `-.",
+    " |   ( @ )   \\       |",
+    " |   * * *  -X-      +-",
+    "  \\ ============   _/",
+    "   `-.__________..--~"
+  ]),
+  norm([
+    "     .-~~~~~~~~~~~~~~~",
+    "   .~     .-.   o     `-.",
+    "  /      ( @ )           \\",
+    " |         `-'      \\     |",
+    " |    *  *  *      -X-    +-",
+    "  \\  ================ \\  _/",
+    "   `-.______________..---~"
+  ]),
+  norm([
+    "        .--~~~~~~~~~~~~~~~~~~~~~~~~~",
+    "     .-~                            `--.",
+    "   ./      .-.     o                    \\",
+    "  /       ( @ )                          |",
+    " |         `-'             \\             |",
+    " |          .            --X-            +--",
+    " |       *  *  *            |\\          /",
+    "  \\   ^^^^^^^^^^^^^^^^^               _/",
+    "   \\ ===========================    _/",
+    "    `-.._______________________..--~"
+  ]),
+  norm([
+    "            .---~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+    "        .--~                                      `---.",
+    "     .-~        .-~~-.        ,-.                      `-.",
+    "   ./          (  @@  )      ( o )                        \\",
+    "  /             `-~~-'        `-'                          |",
+    " |                                          \\   ,          |",
+    " |                 .                       --X--           |",
+    " |                                          '   \\          +---",
+    " |         *    *    *                                    /",
+    "  \\                                                     _/",
+    "   \\    ^^^^^^^^^^^^^^^^^^^^^^^^^^^                  _/",
+    "    \\  ==================================        _.-~",
+    "     `-.._______________________________....---~~"
+  ])
+];
+var ART_WHALE = NEOW_TIERS[0];
+function pickNeow(maxW, maxH) {
+  let best = NEOW_TIERS[0];
+  for (const t of NEOW_TIERS) {
+    if (t.w <= maxW && t.h <= maxH)
+      best = t;
+  }
+  return best;
+}
+var ART_CHEST = norm([
+  "   .-~~~~~~~~~~~~-.",
+  "  /________________\\",
+  "  |                |",
+  "  |======[__]======|",
+  "  |       ||       |",
+  "  '----------------'"
+]);
+var ART_MERCHANT = norm([
+  "  ._._._._._._._._._._.",
+  " /_/_/_/_/_/_/_/_/_/_/_\\",
+  " |                     |",
+  " |  [$]   .---.   [?]  |",
+  " |        |o o|        |",
+  " |  ___ __|\\_/|__ ___  |",
+  " |_/___X_________X___\\_|"
+]);
+var ART_SPIRE = norm([
+  "         /\\",
+  "        /  \\",
+  "       /|/\\|\\",
+  "      / |  | \\",
+  "     /__|__|__\\",
+  "    /|   ||   |\\",
+  "   /_|___||___|_\\"
+]);
+var HERO_PORTRAITS = Object.fromEntries(Object.entries(HERO_PORTRAIT_ROWS).map(([id, tiers]) => [id, tiers.map(norm)]));
+function pickPortrait(id, maxW, maxH) {
+  return pickTier(HERO_PORTRAITS[id], maxW, maxH);
+}
+function pickTier(tiers, maxW, maxH) {
+  if (!tiers)
+    return null;
+  let best = null;
+  for (const t of tiers) {
+    if (t.w <= maxW && t.h <= maxH)
+      best = t;
+  }
+  return best;
+}
+var MONSTER_PORTRAITS = Object.fromEntries(Object.entries(MONSTER_PORTRAIT_ROWS).map(([id, tiers]) => [id, tiers.map(norm)]));
+var MONSTER_TIERS = 5;
+function monsterTint(id) {
+  return MONSTER_TINTS[id] ?? "#c9d0e0";
+}
+function monsterPortrait(id, tier) {
+  const tiers = MONSTER_PORTRAITS[id];
+  if (!tiers)
+    return null;
+  return tiers[Math.max(0, Math.min(tiers.length - 1, tier))] ?? null;
+}
+function sharedMonsterTier(ids, maxW, maxH) {
+  let best = -1;
+  for (let t = 0;t < MONSTER_TIERS; t++) {
+    const arts = ids.map((id) => monsterPortrait(id, t));
+    if (arts.some((a) => a === null))
+      return best;
+    if (arts.every((a) => a.w <= maxW && a.h <= maxH))
+      best = t;
+  }
+  return best;
+}
+// package.json
+var package_default = {
+  name: "slay-the-cli-zh",
+  version: "0.12.6",
+  private: true,
+  type: "module",
+  scripts: {
+    start: "tsx src/cli/main.ts",
+    dev: "tsx watch src/cli/main.ts",
+    "start:bun": "bun src/cli/main.ts",
+    "dev:bun": "bun --watch src/cli/main.ts",
+    build: "bun tools/build.ts",
+    test: "bun test",
+    audit: "bun tools/corpus/check-all.ts",
+    fuzz: "bun tools/fuzz.ts --seeds 500",
+    fixtures: "bun tests/cli/gen-fixtures.ts",
+    shots: "bun tools/gen-readme-shots.ts",
+    web: "bun tools/build-web.ts",
+    "web:serve": "bun tools/serve-web.ts"
+  },
+  devDependencies: {
+    "@types/bun": "latest",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    tsx: "^4.20.6"
+  }
+};
+
+// src/cli/version.ts
+var VERSION = package_default.version;
+var VERSION_LABEL = `v${VERSION}`;
+
+// src/cli/render/menu.ts
+var TITLE = "SLAY THE CLI";
+var EDITION_VERSION = `中文版 ${VERSION_LABEL}`;
+function accentOf(id) {
+  return CHARACTER_COLORS[id] ?? "#54689a";
+}
+function heroCard(ch, w, h, focused, theme) {
+  const iw = w - 4;
+  const edge = ch.selected ? "=" : "-";
+  const keySeg = `[${ch.key}]`;
+  const top = `+${edge}${keySeg}${edge.repeat(Math.max(0, w - 3 - keySeg.length))}+`;
+  const bottom = `+${edge.repeat(w - 2)}+`;
+  const accent = accentOf(ch.id);
+  const line = (s) => `| ${padClip(s, iw)} |`;
+  const relicLines = wrapPlain(ch.relic, iw).slice(0, 2);
+  const rows = [];
+  if (ch.selected) {
+    rows.push(theme.bold(theme.fg(accent, top)));
+    rows.push(theme.bold(theme.fg(accent, line(`${focused ? "> " : ""}${ch.name}`))));
+    rows.push(theme.fg(accent, line(`${ch.maxHp} 生命`)));
+    for (let i = 0;i < h - 4; i++)
+      rows.push(theme.dim(line(relicLines[i] ?? "")));
+    rows.push(theme.bold(theme.fg(accent, bottom)));
+    return rows;
+  }
+  rows.push(theme.fg(accent, top));
+  rows.push(theme.fg(accent, line(ch.name)));
+  rows.push(theme.dim(line(`${ch.maxHp} 生命`)));
+  for (let i = 0;i < h - 4; i++)
+    rows.push(theme.dim(line(relicLines[i] ?? "")));
+  rows.push(theme.fg(accent, bottom));
+  return rows;
+}
+function nameRule(name, accent, width, theme) {
+  const label = ` ${name} `;
+  const dashes = Math.max(0, width - visibleWidth(label));
+  const left = Math.floor(dashes / 2);
+  return `${theme.dim("-".repeat(left))}${theme.bold(theme.fg(accent, label))}${theme.dim("-".repeat(dashes - left))}`;
+}
+function renderMenu(screen, width, height, theme) {
+  const letters = bigWord(TITLE);
+  const boxW = clamp(Math.floor((width - 2) / 4), 19, 26);
+  const boxRowW = rowWidth(4, boxW, 1);
+  const relicRows = Math.max(1, ...screen.characters.map((ch) => Math.min(2, wrapPlain(ch.relic, boxW - 4).length)));
+  const cardH = 4 + relicRows;
+  const selected = screen.characters.find((ch) => ch.selected) ?? screen.characters[0];
+  const accent = selected !== undefined ? accentOf(selected.id) : C.text;
+  const block = [];
+  const cards = screen.characters.map((ch, i) => heroCard(ch, boxW, cardH, screen.focusIdx === i, theme));
+  block.push(...joinBlocks(cards, cards.map(() => boxW), 1, 0));
+  block.push("");
+  const contTxt = screen.continueDesc !== null ? `[c] 继续 - ${screen.continueDesc}` : null;
+  const ctrlW = clamp(Math.max(46, visibleWidth(contTxt ?? "") + 22), 40, Math.min(boxRowW, 72));
+  const ctrlPad = " ".repeat(Math.max(0, Math.floor((boxRowW - ctrlW) / 2)));
+  const ctrlRow = (left, hint) => {
+    const gap = Math.max(2, ctrlW - visibleWidth(left) - visibleWidth(hint));
+    return `${ctrlPad}${left}${" ".repeat(gap)}${theme.dim(hint)}`;
+  };
+  const ascTag = `进阶 ${screen.ascension}`;
+  block.push(ctrlRow(`${screen.ascension > 0 ? theme.bold(theme.fg(C.gold, ascTag)) : ascTag} ${theme.dim(`- ${screen.ascensionLabel}`)}`, "[a] 上调 / [A] 下调"));
+  block.push(screen.seedEdit !== null ? `${ctrlPad}${theme.dim("种子:")} ${theme.bold(theme.fg(C.bright, `${screen.seedEdit}_`))}   ${theme.dim("输入中... [Enter] 确认  [Esc] 取消")}` : ctrlRow(`${theme.dim("种子:")} ${theme.bold(theme.fg(C.bright, screen.seed))}`, "[s] 编辑"));
+  block.push("");
+  const newRunTxt = `[n] 开始攀登`;
+  const styleAction = (txt, focusedIdx, color) => {
+    const cursor = screen.focusIdx === focusedIdx ? "> " : "  ";
+    return screen.focusIdx === focusedIdx ? theme.bold(theme.fg(accent, `${cursor}${txt}`)) : `${cursor}${theme.bold(theme.fg(color, txt))}`;
+  };
+  const newRunStyled = styleAction(newRunTxt, 4, C.good);
+  if (contTxt !== null) {
+    const contStyled = styleAction(contTxt, 5, C.text);
+    const oneRow = 2 + visibleWidth(newRunTxt) + 3 + 2 + visibleWidth(contTxt);
+    if (oneRow <= ctrlW) {
+      block.push(`${ctrlPad}${newRunStyled}${" ".repeat(3)}${contStyled}`);
+    } else {
+      block.push(`${ctrlPad}${newRunStyled}`);
+      block.push(`${ctrlPad}${contStyled}`);
+    }
+  } else {
+    block.push(`${ctrlPad}${newRunStyled}`);
+  }
+  const compStyled = styleAction("[t] 图鉴", screen.compendiumIdx, C.dim);
+  const setStyled = styleAction("[S] 设置", screen.settingsIdx, C.dim);
+  block.push(`${ctrlPad}${compStyled}    ${setStyled}`);
+  if (screen.updateNotice !== null) {
+    block.push("");
+    block.push(`${ctrlPad}${theme.fg(C.current, screen.updateNotice)}`);
+  }
+  const head = [];
+  const useBig = letters !== null && bigWordWidth(TITLE) <= width - 4;
+  if (useBig) {
+    for (const r of letters)
+      head.push(center(theme.bold(theme.fg(C.bright, r)), width));
+  } else {
+    head.push(center(theme.bold(theme.fg(C.bright, TITLE)), width));
+  }
+  head.push(center(theme.dim(EDITION_VERSION), width));
+  head.push("");
+  if (boxRowW > width || head.length + block.length > height) {
+    return renderMenuFallback(screen, width, height, theme);
+  }
+  const leftPad = Math.max(0, Math.floor((width - boxRowW) / 2));
+  const out = [];
+  let spare = height - head.length - block.length;
+  const portrait = selected !== undefined && spare >= 4 ? pickPortrait(selected.id, width - 4, spare - 2) : null;
+  if (portrait === null && spare >= ART_SPIRE.h + 2) {
+    for (const r of ART_SPIRE.rows)
+      out.push(center(theme.dim(r), width));
+    out.push("");
+    spare -= ART_SPIRE.h + 1;
+  }
+  out.push(...head);
+  for (const line of block)
+    out.push(" ".repeat(leftPad) + line);
+  if (portrait !== null && selected !== undefined) {
+    const gap = Math.max(0, Math.min(1, spare - portrait.h - 1));
+    for (let i = 0;i < gap; i++)
+      out.push("");
+    out.push(center(nameRule(selected.name, accent, Math.min(width - 4, Math.max(portrait.w + 8, 28)), theme), width));
+    for (const r of portrait.rows)
+      out.push(center(theme.fg(accent, r), width));
+  }
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function renderMenuFallback(screen, width, height, theme) {
+  const out = [];
+  out.push("");
+  out.push(center(theme.bold(theme.fg(C.bright, TITLE)), width));
+  out.push(center(theme.dim(EDITION_VERSION), width));
+  out.push("");
+  screen.characters.forEach((ch, i) => {
+    const accent = accentOf(ch.id);
+    const cursor = screen.focusIdx === i ? ">" : " ";
+    const mark = ch.selected ? "*" : " ";
+    const padTo = (s, n) => s + " ".repeat(Math.max(0, n - visibleWidth(s)));
+    const line = `${cursor} ${mark} [${ch.key}] ${padTo(ch.name, 10)} ${String(ch.maxHp).padStart(3)} 生命   ${ch.relic}`;
+    out.push(ch.selected ? theme.bold(theme.fg(accent, line)) : theme.fg(accent, line));
+  });
+  out.push("");
+  const ascTag = `进阶 ${screen.ascension}`;
+  out.push(`   ${screen.ascension > 0 ? theme.fg(C.gold, ascTag) : ascTag} - ${theme.dim(screen.ascensionLabel)}   ${theme.dim("[a] 上调 / [A] 下调")}`);
+  if (screen.seedEdit !== null) {
+    out.push(`   种子: ${theme.bold(`${screen.seedEdit}_`)}   ${theme.dim("输入中... [Enter] 确认  [Esc] 取消")}`);
+  } else {
+    out.push(`   种子: ${theme.bold(screen.seed)}   ${theme.dim("[s] 编辑")}`);
+  }
+  out.push("");
+  const selectedFb = screen.characters.find((ch) => ch.selected) ?? screen.characters[0];
+  const accentFb = selectedFb !== undefined ? accentOf(selectedFb.id) : C.good;
+  const newRun = `${screen.focusIdx === 4 ? ">" : " "} [n] 开始攀登`;
+  out.push(screen.focusIdx === 4 ? ` ${theme.bold(theme.fg(accentFb, newRun))}` : `  ${theme.bold(theme.fg(C.good, newRun.slice(2)))}`);
+  if (screen.continueDesc !== null) {
+    const cont = `${screen.focusIdx === 5 ? ">" : " "} [c] 继续 - ${screen.continueDesc}`;
+    out.push(screen.focusIdx === 5 ? ` ${theme.bold(theme.fg(accentFb, cont))}` : `  ${theme.fg(C.text, cont.slice(2))}`);
+  }
+  const compendium = `${screen.focusIdx === screen.compendiumIdx ? ">" : " "} [t] 图鉴`;
+  const settings = `${screen.focusIdx === screen.settingsIdx ? ">" : " "} [S] 设置`;
+  const compStyled = screen.focusIdx === screen.compendiumIdx ? ` ${theme.bold(theme.fg(accentFb, compendium))}` : `  ${theme.fg(C.dim, compendium.slice(2))}`;
+  const setStyled = screen.focusIdx === screen.settingsIdx ? ` ${theme.bold(theme.fg(accentFb, settings))}` : `  ${theme.fg(C.dim, settings.slice(2))}`;
+  out.push(`${compStyled}    ${setStyled}`);
+  if (screen.updateNotice !== null) {
+    out.push(`  ${theme.fg(C.current, screen.updateNotice)}`);
+  }
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/map.ts
+var NODE_COL = (x) => 5 + 6 * x;
+var BOSS_COL = NODE_COL(3);
+var MAP_AREA_W = 48;
+
+class CharRow {
+  cells;
+  styles;
+  constructor(width) {
+    this.cells = new Array(width).fill(" ");
+    this.styles = new Array(width).fill(null);
+  }
+  put(col, text, style = null) {
+    for (let i = 0;i < text.length; i++) {
+      const c = col + i;
+      if (c < 0 || c >= this.cells.length)
+        continue;
+      this.cells[c] = text[i];
+      this.styles[c] = style;
+    }
+  }
+  putEdge(col, ch) {
+    if (col < 0 || col >= this.cells.length)
+      return;
+    const cur = this.cells[col];
+    if (cur === " " || cur === ch) {
+      this.cells[col] = ch;
+    } else {
+      this.cells[col] = "X";
+    }
+    this.styles[col] = dimStyle;
+  }
+  render(theme) {
+    let out = "";
+    let i = 0;
+    while (i < this.cells.length) {
+      const st = this.styles[i];
+      let j = i;
+      let run = "";
+      while (j < this.cells.length && this.styles[j] === st) {
+        run += this.cells[j];
+        j++;
+      }
+      out += st ? st(run, theme) : run;
+      i = j;
+    }
+    return out.replace(/\s+$/, "");
+  }
+}
+var dimStyle = (s, t) => t.dim(s);
+var currentStyleFor = (accent) => (s, t) => t.bold(t.fg(accent, s));
+var burningStyle = (s, t) => t.fg(C.burning, s);
+var kindStyle = (glyph, reachable) => {
+  const hex = MAP_NODE_ACCENTS[glyph] ?? C.text;
+  return (s, t) => reachable ? t.bold(t.fg(hex, s)) : t.dim(t.fg(hex, s));
+};
+function buildMapLines(screen, theme, accent = C.current) {
+  const currentStyle = currentStyleFor(accent);
+  const focus = screen.focusPick !== null ? screen.picks[screen.focusPick] ?? null : null;
+  const rows = screen.nodeRows;
+  const maxY = screen.maxY;
+  const out = [];
+  if (screen.hasBossDoor) {
+    const bossRow = new CharRow(MAP_AREA_W);
+    const bossFocused = focus !== null && focus.y > maxY;
+    const label = `${screen.bossPickKey !== null ? `${screen.bossPickKey}${bossFocused ? ">" : ":"}` : ""}B ${screen.bossName}`;
+    bossRow.put(screen.bossPickKey !== null ? BOSS_COL - 2 : BOSS_COL, label, bossFocused && screen.bossPickKey !== null ? currentStyle : kindStyle("B", screen.bossPickKey !== null));
+    out.push(bossRow);
+    const edge = new CharRow(MAP_AREA_W);
+    for (const node of rows[maxY] ?? []) {
+      if (!node)
+        continue;
+      const from = NODE_COL(node.x);
+      if (from === BOSS_COL)
+        edge.putEdge(from, "|");
+      else
+        edge.putEdge(Math.round((from + BOSS_COL) / 2), BOSS_COL > from ? "/" : "\\");
+    }
+    out.push(edge);
+  }
+  for (let y = maxY;y >= 0; y--) {
+    const nodeRow = new CharRow(MAP_AREA_W);
+    for (const node of rows[y] ?? []) {
+      if (!node)
+        continue;
+      const col = NODE_COL(node.x);
+      const glyph = node.current ? "@" : node.glyph + (node.burning ? "*" : "");
+      const focused = focus !== null && focus.x === node.x && focus.y === y;
+      const reachable = node.pickKey !== null;
+      const style = focused || node.current ? currentStyle : node.burning ? burningStyle : kindStyle(node.glyph, reachable);
+      if (reachable) {
+        nodeRow.put(col - 2, `${node.pickKey}${focused ? ">" : ":"}`, focused ? currentStyle : kindStyle(node.glyph, true));
+      }
+      nodeRow.put(col, glyph, style);
+    }
+    out.push(nodeRow);
+    if (y > 0) {
+      const edge = new CharRow(MAP_AREA_W);
+      for (const node of rows[y - 1] ?? []) {
+        if (!node)
+          continue;
+        const from = NODE_COL(node.x);
+        for (const ex of node.edges) {
+          const to = NODE_COL(ex);
+          if (to === from)
+            edge.putEdge(from, "|");
+          else
+            edge.putEdge(Math.round((from + to) / 2), to > from ? "/" : "\\");
+        }
+      }
+      out.push(edge);
+    }
+  }
+  const bossLines = screen.hasBossDoor ? 2 : 0;
+  return {
+    lines: out.map((r) => r.render(theme)),
+    nodeRowLine: (y) => bossLines + (maxY - y) * 2
+  };
+}
+function actProgress(screen) {
+  const of = screen.maxY + 2;
+  const at = screen.position !== null ? screen.position[1] + 1 : 0;
+  return { at: Math.min(at, of), of };
+}
+function legendPanel(screen, theme, accent) {
+  const { at, of } = actProgress(screen);
+  const g = (glyph, label) => `${theme.fg(MAP_NODE_ACCENTS[glyph] ?? C.text, glyph)} ${theme.dim(label)}`;
+  return [
+    theme.bold("图例"),
+    `${g("M", "敌人")}      ${g("E", "精英")}`,
+    `${g("$", "商人")}      ${g("R", "休整")}`,
+    `${g("T", "宝箱")}      ${g("?", "未知")}`,
+    `${theme.fg(C.burning, "E*")} ${theme.dim("燃烧精英（带钥匙）")}`,
+    `${theme.fg(accent, "@")} ${theme.dim("你")}        ${g("B", "首领")}`,
+    "",
+    `首领  ${theme.fg(C.bad, screen.bossName)}`,
+    `楼层 ${screen.floor}  ${theme.fg(accent, bar(at, of, 8))} ${theme.dim(`${at}/${of}`)}`,
+    `钥匙  ${screen.keysOwned}`,
+    `牌组  ${screen.deckCount}   遗物 ${screen.relicCount}`,
+    theme.dim(`种子 ${screen.seed}`)
+  ];
+}
+function bossBanner(screen, theme) {
+  const label = `[ 首领: ${screen.bossName} ]`;
+  const total = Math.max(0, MAP_AREA_W - visibleWidth(label));
+  const left = Math.floor(total / 2);
+  return `${"=".repeat(left)}${theme.bold(theme.fg(C.bad, label))}${"=".repeat(total - left)}`;
+}
+function renderMap(screen, width, height, theme, accent = C.current) {
+  const { lines: full, nodeRowLine } = buildMapLines(screen, theme, accent);
+  const mapH = Math.max(1, height - 2);
+  const anchorPick = screen.picks[0];
+  const anchorY = anchorPick !== undefined ? Math.min(anchorPick.y, screen.maxY) : screen.position?.[1] ?? 0;
+  const anchorLine = anchorPick !== undefined && anchorPick.y > screen.maxY ? 0 : nodeRowLine(anchorY);
+  let start = anchorLine - Math.floor(mapH / 2) + screen.scroll * 2;
+  start = Math.max(0, Math.min(start, full.length - mapH));
+  const windowLines = full.length <= mapH ? full : full.slice(start, start + mapH);
+  const clipped = full.length > mapH;
+  const thumbH = clipped ? Math.max(1, Math.round(mapH * mapH / full.length)) : 0;
+  const thumbTop = clipped ? Math.round(start / (full.length - mapH) * (mapH - thumbH)) : 0;
+  const scrollCell = (i) => !clipped ? "" : theme.dim(i >= thumbTop && i < thumbTop + thumbH ? "#" : ":");
+  const panel = width >= 96 ? legendPanel(screen, theme, accent) : [];
+  const panelW = panel.reduce((m, l) => Math.max(m, visibleWidth(l)), 0);
+  const blockW = MAP_AREA_W + (panelW > 0 ? 2 + panelW : 0);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - blockW) / 2)));
+  const out = [pad + bossBanner(screen, theme)];
+  for (let i = 0;i < Math.min(mapH, Math.max(windowLines.length, panel.length)); i++) {
+    const mapCol = padClip(windowLines[i] ?? "", MAP_AREA_W - 1) + scrollCell(i);
+    out.push(pad + (panel.length > 0 ? `${padClip(mapCol, MAP_AREA_W)}  ${panel[i] ?? ""}` : mapCol));
+  }
+  while (out.length < mapH + 1)
+    out.push("");
+  const nextParts = screen.picks.map((p, k) => {
+    const cursor = screen.focusPick === k ? ">" : "";
+    const label = p.y > screen.maxY ? `${cursor}${p.key}:首领` : `${cursor}${p.key}:${p.glyph}${p.burning ? "*" : ""}`;
+    if (screen.focusPick === k)
+      return theme.bold(theme.fg(accent, label));
+    return theme.bold(theme.fg(MAP_NODE_ACCENTS[p.y > screen.maxY ? "B" : p.glyph] ?? C.pick, label));
+  });
+  const scrollNote = clipped ? theme.dim("   [上/下] 滚动") : "";
+  out.push(`${pad}可选: ${nextParts.join("  ")}${scrollNote}`);
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/cardbox.ts
+function cardBoxWidth(cols, n) {
+  return clamp(Math.floor((cols - 2) / Math.max(1, n)), 12, 22);
+}
+function cardBoxHeight(bodyH) {
+  return bodyH >= 30 ? 7 : bodyH >= 24 ? 6 : 5;
+}
+function topBorder(cost, w, theme, dim) {
+  if (cost === null)
+    return `+${"-".repeat(w - 2)}+`;
+  const seg = `(${cost})`;
+  const rest = Math.max(0, w - 2 - seg.length);
+  if (dim)
+    return `+${seg}${"-".repeat(rest)}+`;
+  return `+${theme.fg(C.energy, seg)}${"-".repeat(rest)}+`;
+}
+function bottomBorder(key, w, theme, dim) {
+  if (key === null)
+    return `+${"-".repeat(w - 2)}+`;
+  const seg = `[${key}]`;
+  const inner = w - 2;
+  const left = Math.max(0, Math.floor((inner - seg.length) / 2));
+  const right = Math.max(0, inner - seg.length - left);
+  const mid = dim ? seg : theme.bold(seg);
+  return `+${"-".repeat(left)}${mid}${"-".repeat(right)}+`;
+}
+function inner(content, w) {
+  return `| ${padClip(content, w - 4)} |`;
+}
+function previewRow(preview, iw, theme, dim) {
+  const textW = visibleWidth(preview.text);
+  const text = textW >= iw ? clipWidth(preview.text, iw) : " ".repeat(iw - textW) + preview.text;
+  if (dim)
+    return text;
+  if (preview.tone === "up")
+    return theme.bold(theme.fg(C.good, text));
+  if (preview.tone === "down")
+    return theme.bold(theme.fg(C.bad, text));
+  return theme.dim(text);
+}
+function cardBox(card2, w, h, theme) {
+  const iw = w - 4;
+  const hasTypeRow = h >= 6 && card2.type.length > 0;
+  const previewFits = h >= (hasTypeRow ? 5 : 4);
+  const note = (previewFits ? card2.note ?? null : null) ?? null;
+  const preview = (previewFits && note === null ? card2.preview : null) ?? null;
+  const lastRow = note !== null || preview !== null;
+  const rulesRows = Math.max(0, h - (hasTypeRow ? 4 : 3) - (lastRow ? 1 : 0));
+  const mark = card2.targeted ? ">" : "";
+  let nameRow;
+  const rawName = padClip(card2.name, hasTypeRow || mark.length === 0 ? iw : iw - 2);
+  if (card2.dim) {
+    nameRow = inner(hasTypeRow || mark.length === 0 ? rawName : `${rawName} ${mark}`, w);
+  } else {
+    const styled = theme.bold(card2.color !== null ? theme.fg(card2.color, rawName) : rawName);
+    nameRow = inner(hasTypeRow || mark.length === 0 ? styled : `${styled} ${mark}`, w);
+  }
+  let typeRow = null;
+  if (hasTypeRow) {
+    const t = padClip(card2.type, iw - (mark.length > 0 ? 2 : 0));
+    const content = mark.length > 0 ? `${t} ${mark}` : t;
+    typeRow = inner(card2.dim ? content : theme.dim(content), w);
+  }
+  const wrapped = [];
+  for (const line of card2.rules) {
+    if (line.length === 0) {
+      if (wrapped.length > 0)
+        wrapped.push("");
+      continue;
+    }
+    wrapped.push(...wrapPlain(line, iw));
+  }
+  const shown = wrapped.slice(0, rulesRows);
+  if (wrapped.length > rulesRows && shown.length > 0) {
+    const last = shown[shown.length - 1];
+    if (last.length === 0) {
+      shown[shown.length - 1] = "...";
+    } else if (/[.!?。！？]$/.test(last)) {
+      shown[shown.length - 1] = strWidth(last) + 2 <= iw ? `${last} +` : `${clipWidth(last, iw - 2)} +`;
+    } else if (strWidth(last) + 3 <= iw) {
+      shown[shown.length - 1] = `${last}...`;
+    } else {
+      const cut = clipWidth(last, Math.max(0, iw - 3));
+      const space = cut.lastIndexOf(" ");
+      shown[shown.length - 1] = `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}...`;
+    }
+  }
+  while (shown.length < rulesRows)
+    shown.push("");
+  const rows = [];
+  rows.push(topBorder(card2.cost, w, theme, card2.dim));
+  rows.push(nameRow);
+  if (typeRow !== null)
+    rows.push(typeRow);
+  for (const r of shown)
+    rows.push(inner(card2.dim ? r : theme.dim(r), w));
+  if (note !== null)
+    rows.push(inner(card2.dim ? `(${note})` : theme.dim(`(${note})`), w));
+  else if (preview !== null)
+    rows.push(inner(previewRow(preview, iw, theme, card2.dim), w));
+  rows.push(bottomBorder(card2.key, w, theme, card2.dim));
+  const out = rows.slice(0, h).map((r) => padClip(r, w));
+  if (card2.dim)
+    return out.map((r) => theme.dim(r));
+  return out;
+}
+function buttonBoxWidth(cols, k) {
+  return clamp(Math.floor((cols - 2) / Math.max(1, k)), 18, 30);
+}
+function buttonBoxHeight(buttons) {
+  const subs = buttons.reduce((m, b) => Math.max(m, b.subs.length + (b.enabled || b.note === null ? 0 : 1)), 0);
+  return 3 + subs;
+}
+function buttonBox(b, w, h, theme) {
+  const iw = w - 4;
+  const keySeg = b.key !== null ? `[${b.key}]` : "";
+  const top = keySeg.length > 0 ? `+-${b.enabled ? theme.bold(keySeg) : keySeg}${"-".repeat(Math.max(0, w - 3 - keySeg.length))}+` : `+${"-".repeat(w - 2)}+`;
+  const bottom = `+${"-".repeat(w - 2)}+`;
+  const line = (s) => `| ${padClip(s, iw)} |`;
+  const subs = [...b.subs];
+  if (!b.enabled && b.note !== null)
+    subs.push(`(${b.note})`);
+  const rows = [top, line(b.enabled ? theme.bold(padClip(b.label, iw)) : b.label)];
+  for (let i = 0;i < h - 3; i++) {
+    const s = subs[i] ?? "";
+    rows.push(line(b.enabled ? theme.dim(s) : s));
+  }
+  rows.push(bottom);
+  const out = rows.slice(0, h).map((r) => padClip(r, w));
+  return b.enabled ? out : out.map((r) => theme.dim(r));
+}
+function itemButton(item, iw) {
+  const dash = item.label.indexOf(" - ");
+  let title = dash > 0 ? item.label.slice(0, dash) : item.label;
+  const rest = (dash > 0 ? item.label.slice(dash + 3) : "").replace(/\s+/g, " ");
+  const subs = [];
+  const titleWrap = wrapPlain(title, iw);
+  if (titleWrap.length > 1) {
+    title = titleWrap[0];
+    subs.push(...titleWrap.slice(1, 3));
+  } else if (title.length <= 12) {
+    title = title.toUpperCase();
+  }
+  if (rest.length > 0)
+    subs.push(...wrapPlain(rest, iw).slice(0, 2));
+  if (item.sub !== null)
+    subs.push(...wrapPlain(item.sub, iw).slice(0, 2));
+  return { key: item.key, label: title, subs, enabled: item.enabled, note: item.note };
+}
+function tintFocus(rows, theme, accent = C.current) {
+  return rows.map((r, i) => i === 0 || i === rows.length - 1 ? theme.bold(theme.fg(accent, r.replace(/\x1b\[[0-9;]*m/g, ""))) : r);
+}
+
+// src/cli/render/panels.ts
+var ENEMY_PANEL_H = 6;
+function enemyPanelWidth(cols, m, withArt = false) {
+  return clamp(Math.floor((cols - 2) / Math.max(1, m)) - 1, 18, withArt ? 46 : 30);
+}
+function enemyPanelHeight(artH) {
+  return ENEMY_PANEL_H + artH;
+}
+var INTENT_COLORS = {
+  attack: C.intent,
+  block: C.block,
+  buff: C.good,
+  debuff: C.bad,
+  other: C.gold
+};
+function chipText(p) {
+  return `${p.kind === "buff" ? "^" : "v"} ${p.name} ${p.amount}`;
+}
+function powersRow(powers, iw, theme, maxChips = 2) {
+  if (powers.length === 0)
+    return "";
+  const parts = [];
+  let used = 0;
+  let shown = 0;
+  for (const p of powers) {
+    if (shown >= maxChips)
+      break;
+    const txt = chipText(p);
+    const need = (shown > 0 ? 2 : 0) + txt.length;
+    const overflowNeed = powers.length > shown + 1 ? 4 : 0;
+    if (used + need + overflowNeed > iw)
+      break;
+    parts.push(theme.fg(p.kind === "buff" ? C.good : C.bad, txt));
+    used += need;
+    shown += 1;
+  }
+  const rest = powers.length - shown;
+  if (rest > 0)
+    parts.push(theme.dim(`+${rest}`));
+  return parts.join("  ");
+}
+function hpRow(hp, maxHp, block, iw, prefix, theme, wantInner) {
+  const txt = `${prefix}${hp}/${maxHp}`;
+  const blk = block > 0 ? ` B${block}` : "";
+  const barInner = clamp(Math.min(wantInner, iw - strWidth(txt) - 3 - strWidth(blk)), 4, 24);
+  return `${txt} ${theme.fg(C.hp, bar(hp, maxHp, barInner))}${block > 0 ? theme.fg(C.block, blk) : ""}`;
+}
+function enemyPanel(e, w, theme) {
+  const iw = w - 4;
+  const border = `+${"-".repeat(w - 2)}+`;
+  const line = (s) => `| ${padClip(s, iw)} |`;
+  const centered = (s) => {
+    const pad = Math.max(0, Math.floor((iw - visibleWidth(s)) / 2));
+    return " ".repeat(pad) + s;
+  };
+  const artRows = e.art.map((r) => line(e.gone !== null ? theme.dim(centered(r)) : theme.fg(e.tint, centered(r))));
+  if (e.gone !== null) {
+    const rows2 = [border, line(""), ...artRows, line(e.name), line(`x ${e.gone} x`), line(""), border];
+    return rows2.map((r) => theme.dim(padClip(r, w)));
+  }
+  const key = e.key !== null ? `[${e.key}]` : "";
+  const glyph = theme.bold(theme.fg(INTENT_COLORS[e.intentKind], e.intentGlyph));
+  const partColor = (kind) => kind === "debuff" || kind === "cards" ? C.bad : kind === "buff" ? C.good : kind === "block" ? C.block : C.gold;
+  let leftLen = strWidth(e.intentGlyph);
+  let extras = "";
+  const room = (n) => leftLen + n + strWidth(key) + 1 <= iw;
+  if (e.intentTotal !== null && room(3 + String(e.intentTotal).length)) {
+    const txt = ` = ${e.intentTotal}`;
+    extras += theme.bold(theme.fg(C.intent, txt));
+    leftLen += txt.length;
+  }
+  for (const p of e.intentParts) {
+    if (!room(2 + strWidth(p.text)))
+      break;
+    extras += `  ${theme.fg(partColor(p.kind), p.text)}`;
+    leftLen += 2 + strWidth(p.text);
+  }
+  if (e.move !== null && room(2 + strWidth(e.move))) {
+    extras += `  ${theme.dim(e.move)}`;
+    leftLen += 2 + strWidth(e.move);
+  }
+  const gap = Math.max(1, iw - leftLen - strWidth(key));
+  const intentRow = `${glyph}${extras}${" ".repeat(gap)}${theme.bold(key)}`;
+  const rows = [
+    border,
+    line(intentRow),
+    ...artRows,
+    line(theme.bold(padClip(e.name, iw))),
+    line(hpRow(e.hp, e.maxHp, e.block, iw, "", theme, clamp(w - 20, 6, 14))),
+    line(powersRow(e.powers, iw, theme)),
+    border
+  ];
+  return rows.map((r) => padClip(r, w));
+}
+function playerPanelWidth(cols) {
+  return clamp(Math.floor(cols * 0.45), 34, 52);
+}
+function artColumn(p) {
+  return p.art.length === 0 ? 0 : p.art.reduce((m, r) => Math.max(m, r.length), 0) + 2;
+}
+function playerPanelHeight(p) {
+  const stats = 4 + (p.orbs !== null || p.mantra !== null ? 1 : 0) + (p.powers.length > 0 ? 1 : 0);
+  return Math.max(stats, p.art.length + 2);
+}
+function playerPanel(p, w, theme) {
+  const aw = artColumn(p);
+  const iw = w - 4 - aw;
+  const orb = `( E ${p.energy}/${p.energyMax} )`;
+  const rest = Math.max(0, w - 4 - orb.length);
+  const top = `+==${theme.bold(theme.fg(C.energy, orb))}${"=".repeat(rest)}+`;
+  const bottom = `+${"=".repeat(w - 2)}+`;
+  const badge = p.stance !== null ? theme.bold(p.stanceColor !== null ? theme.fg(p.stanceColor, `[${p.stance}]`) : `[${p.stance}]`) : "";
+  const badgeLen = p.stance !== null ? p.stance.length + 2 : 0;
+  const nameRow = `${theme.bold(padClip(p.name, iw - badgeLen - (badgeLen > 0 ? 1 : 0)))}${badgeLen > 0 ? " " + badge : ""}`;
+  const stats = [nameRow, hpRow(p.hp, p.maxHp, p.block, iw, "生命 ", theme, clamp(w - 32, 10, 24))];
+  if (p.orbs !== null || p.mantra !== null) {
+    const parts = [];
+    if (p.mantra !== null)
+      parts.push(theme.fg(C.gold, `祷念 ${p.mantra}`));
+    if (p.orbs !== null) {
+      parts.push(p.orbs.map((o) => o.empty ? theme.dim(o.text) : o.color !== null ? theme.fg(o.color, o.text) : o.text).join(""));
+    }
+    stats.push(parts.join("  "));
+  }
+  if (p.powers.length > 0)
+    stats.push(powersRow(p.powers, iw, theme, 3));
+  const contentH = playerPanelHeight(p) - 2;
+  const artTop = contentH - p.art.length;
+  const rows = [top];
+  for (let i = 0;i < contentH; i++) {
+    const art = i >= artTop ? p.art[i - artTop] ?? "" : "";
+    const artCell = aw === 0 ? "" : `${padClip(art === "" ? "" : theme.fg(p.tint, art), aw - 2)}  `;
+    rows.push(`| ${artCell}${padClip(stats[i] ?? "", iw)} |`);
+  }
+  rows.push(bottom);
+  return rows.map((r) => padClip(r, w));
+}
+
+// src/cli/render/combat.ts
+var TYPE_LETTER = {
+  attack: "A",
+  skill: "S",
+  power: "P",
+  status: "T",
+  curse: "C"
+};
+var TYPE_WORD = {
+  attack: "攻击",
+  skill: "技能",
+  power: "能力",
+  status: "状态",
+  curse: "诅咒"
+};
+function enemyData(e, art) {
+  return {
+    key: e.key,
+    name: e.name,
+    hp: e.hp,
+    maxHp: e.maxHp,
+    block: e.block,
+    intentGlyph: e.intent?.glyph ?? "??",
+    intentKind: e.intent?.color ?? "other",
+    intentTotal: e.intent?.total ?? null,
+    intentParts: e.intent?.parts ?? [],
+    move: e.move,
+    powers: e.powers,
+    gone: e.gone,
+    art,
+    tint: monsterTint(e.id)
+  };
+}
+function enemyArt(ids, maxW, maxH) {
+  const tier = maxH <= 0 ? -1 : sharedMonsterTier(ids, maxW, maxH);
+  if (tier < 0)
+    return ids.map(() => []);
+  const arts = ids.map((id) => monsterPortrait(id, tier).rows);
+  const tallest = arts.reduce((m, a) => Math.max(m, a.length), 0);
+  return arts.map((a) => [...Array(tallest - a.length).fill(""), ...a]);
+}
+function playerData(v, art) {
+  return {
+    art,
+    tint: CHARACTER_COLORS[v.you.id] ?? C.text,
+    name: v.you.name,
+    hp: v.you.hp,
+    maxHp: v.you.maxHp,
+    block: v.you.block,
+    energy: v.you.energy,
+    energyMax: v.you.energyMax,
+    stance: v.you.stance,
+    stanceColor: v.you.stanceColor,
+    mantra: v.you.mantra !== null ? `${v.you.mantra}/10` : null,
+    orbs: v.you.orbs !== null ? v.you.orbs.map((o) => ({
+      text: o.empty ? "( - )" : `(${o.letter}:${o.value === null ? "?" : o.value})`,
+      empty: o.empty,
+      color: o.empty ? null : C.gold
+    })) : null,
+    powers: v.you.powers
+  };
+}
+function cardData(h, typeRow) {
+  return {
+    key: h.key,
+    cost: h.cost,
+    name: h.name,
+    color: CARD_TYPE_ACCENTS[h.type] ?? null,
+    type: typeRow ? TYPE_WORD[h.type] ?? "?" : "",
+    targeted: h.targeted,
+    rules: h.rules,
+    preview: h.preview,
+    dim: !h.playable
+  };
+}
+function enemyLine(e, width, theme) {
+  if (e.gone) {
+    return theme.dim(`[x] ${e.name}  (${e.gone})`);
+  }
+  const compact = width < 100;
+  const key = theme.bold(`[${e.key ?? "?"}]`);
+  const name = padClip(e.name, compact ? 14 : 16);
+  const hp = `生命 ${String(e.hp).padStart(3)}/${String(e.maxHp).padEnd(3)}`;
+  const hpBar = theme.fg(C.hp, bar(e.hp, e.maxHp, compact ? 6 : 10));
+  const blk = e.block > 0 ? theme.fg(C.block, `B${e.block}`.padEnd(4)) : "    ";
+  const glyph = e.intent?.glyph ?? "??";
+  const intentColored = theme.fg(INTENT_COLORS[e.intent?.color ?? "other"], glyph);
+  const intentPad = " ".repeat(Math.max(0, (compact ? 10 : 12) - glyph.length));
+  const first = e.intent?.parts[0];
+  const detail = first !== undefined ? theme.fg(first.kind === "buff" ? C.good : first.kind === "other" ? C.gold : C.bad, `${first.text}  `) : "";
+  const move = e.move !== null && !compact && first === undefined ? theme.dim(`~${e.move}  `) : "";
+  const powers = e.powers.length > 0 ? theme.dim(e.powers.map((p) => `${p.kind === "buff" ? "^" : "v"}${p.name} ${p.amount}`).join(", ")) : "";
+  return `${key} ${name} ${hp} ${hpBar}  ${blk} ${intentColored}${intentPad} ${detail}${move}${powers}`;
+}
+function youLines(v, width, theme) {
+  const compact = width < 100;
+  const you = v.you;
+  const name = padClip(you.name, 21);
+  const hp = `生命 ${String(you.hp).padStart(3)}/${String(you.maxHp).padEnd(3)}`;
+  const hpBar = theme.fg(C.hp, bar(you.hp, you.maxHp, compact ? 6 : 10));
+  const blk = you.block > 0 ? theme.fg(C.block, `B${you.block}`.padEnd(4)) : "    ";
+  const en = theme.fg(C.energy, `E ${you.energy}/${you.energyMax}`);
+  const stance = you.stance !== null ? ` ${theme.bold(theme.fg(you.stanceColor ?? C.purple, `[${you.stance}]`))}` : "";
+  const mantra = you.mantra !== null ? ` ${theme.fg(C.gold, `祷念 ${you.mantra}/10`)}` : "";
+  const lines = [`${theme.bold(name)} ${hp} ${hpBar}  ${blk} ${en}${stance}${mantra}`];
+  if (you.orbs !== null) {
+    lines.push(`    充能球 ${you.orbs.map((o) => o.empty ? "( - )" : `(${o.letter}:${o.value === null ? "?" : o.value})`).join(" ")}`);
+  }
+  if (you.powers.length > 0) {
+    lines.push(theme.dim(`    ${you.powers.map((p) => `${p.name} ${p.amount}`).join(", ")}`));
+  }
+  return lines;
+}
+function handLine(h, focused, theme, accent) {
+  const cursor = focused ? ">" : " ";
+  const key = `[${h.key ?? " "}]`;
+  const name = padClip(h.name, 18);
+  const cost = `(${h.cost})`.padEnd(4);
+  const t = `${TYPE_LETTER[h.type] ?? "?"}${h.targeted ? ">" : " "}`;
+  const num = (h.preview?.text ?? "").padEnd(12);
+  const rules = h.rules[0] ?? "";
+  const line = `${cursor}${key} ${name} ${cost}${t} ${num}${rules}`;
+  if (!h.playable)
+    return theme.dim(line);
+  const numShown = h.preview === null ? num : h.preview.tone === "up" ? theme.bold(theme.fg(C.good, num)) : h.preview.tone === "down" ? theme.bold(theme.fg(C.bad, num)) : theme.dim(num);
+  if (focused)
+    return `${theme.bold(theme.fg(accent, `${cursor}${key}`))} ${name} ${theme.fg(C.energy, cost)}${t} ${numShown}${theme.dim(rules)}`;
+  return `${cursor}${theme.bold(theme.fg(C.text, key))} ${name} ${theme.fg(C.energy, cost)}${t} ${numShown}${theme.dim(rules)}`;
+}
+function threatLine(v, width, theme) {
+  const { incoming, block } = v.threat;
+  if (incoming === null) {
+    const hidden = [
+      `${theme.dim("受击")} ${theme.bold(theme.dim("??"))}`,
+      `${theme.dim("格挡")} ${theme.bold(theme.fg(block > 0 ? C.block : C.dim, String(block)))}`
+    ];
+    const plainHidden = `受击 ??    格挡 ${block}`;
+    const padHidden = Math.max(0, Math.floor((width - visibleWidth(plainHidden)) / 2));
+    return padClip(" ".repeat(padHidden) + hidden.join("    "), width);
+  }
+  const net = block - incoming;
+  const parts = [
+    `${theme.dim("受击")} ${theme.bold(theme.fg(incoming > 0 ? C.bad : C.dim, String(incoming)))}`,
+    `${theme.dim("格挡")} ${theme.bold(theme.fg(block > 0 ? C.block : C.dim, String(block)))}`,
+    `${theme.dim("净")} ${theme.bold(theme.fg(net < 0 ? C.bad : C.good, net > 0 ? `+${net}` : String(net)))}`
+  ];
+  const plain = `受击 ${incoming}    格挡 ${block}    净 ${net > 0 ? `+${net}` : net}`;
+  const pad = Math.max(0, Math.floor((width - visibleWidth(plain)) / 2));
+  return padClip(" ".repeat(pad) + parts.join("    "), width);
+}
+function stripLine(v, width, theme) {
+  const parts = [theme.dim("遗物")];
+  let used = 5;
+  const right = "  [l] 日志";
+  const budget = width - 1 - visibleWidth(right) - 12;
+  let shown = 0;
+  for (const r of v.relics) {
+    const tag = r.counter > 0 ? `${r.abbrev}${r.counter}` : r.abbrev;
+    if (used + strWidth(tag) + 1 > budget)
+      break;
+    parts.push(theme.fg(C.gold, tag));
+    used += strWidth(tag) + 1;
+    shown += 1;
+  }
+  if (shown < v.relics.length) {
+    parts.push(theme.dim(`+${v.relics.length - shown}`));
+    used += String(v.relics.length - shown).length + 2;
+  }
+  parts.push(theme.dim(" 药水"));
+  used += 5;
+  for (const p of v.potions) {
+    parts.push(p === null ? theme.dim("[.]") : theme.fg(C.good, `[${p.letter}]`));
+    used += 3;
+  }
+  const line = ` ${parts.join(" ")}`;
+  const pad = Math.max(0, width - visibleWidth(line) - visibleWidth(right));
+  return `${line}${" ".repeat(pad)}${theme.dim(right)}`;
+}
+function bottomBar(v, width, theme) {
+  const left = ` 抽牌堆 ${v.piles.draw}`;
+  const mid = "[e] 结束回合";
+  const right = `弃牌堆 ${v.piles.discard}  消耗堆 ${v.piles.exhaust} `;
+  const midStart = Math.max(visibleWidth(left) + 2, Math.floor((width - visibleWidth(mid)) / 2));
+  const rightStart = Math.max(midStart + visibleWidth(mid) + 2, width - visibleWidth(right));
+  let line = left;
+  line += " ".repeat(Math.max(0, midStart - visibleWidth(left)));
+  line += mid;
+  line += " ".repeat(Math.max(0, rightStart - midStart - visibleWidth(mid)));
+  line += right;
+  return padClip(line, width).replace(left, theme.fg(C.text, left)).replace(mid, theme.bold(mid)).replace(right, theme.dim(right));
+}
+function renderCombat(screen, targeting, width, height, theme, accent = C.current) {
+  const m = screen.enemies.length;
+  const n = screen.hand.length;
+  const targRow = targeting !== null ? 1 : 0;
+  let logL = height >= 32 ? 3 : height >= 27 ? 2 : 0;
+  let panelsOk = m > 0 && Math.floor((width - 2) / m) - 1 >= 18;
+  let playerPanelOk = true;
+  let boxesOk = n > 0 && Math.floor((width - 2) / n) >= 12;
+  let twoRows = false;
+  if (n > 0 && !boxesOk && height >= 30 && Math.floor((width - 2) / Math.ceil(n / 2)) >= 12) {
+    boxesOk = true;
+    twoRows = true;
+  }
+  const cardH = cardBoxHeight(height);
+  let art = screen.enemies.map(() => []);
+  let heroArt = [];
+  const pDataOf = (hero) => playerData(screen, hero);
+  const bareNeed = 1 + 1 + (panelsOk ? ENEMY_PANEL_H : m) + 1 + playerPanelHeight(pDataOf([])) + logL + targRow + 1 + (n === 0 ? 1 : boxesOk ? cardH * (twoRows ? 2 : 1) : n) + 1;
+  if (panelsOk) {
+    const spare = height - bareNeed;
+    const statsH = playerPanelHeight(pDataOf([]));
+    const heroCap = Math.min(10, statsH - 2 + Math.max(0, Math.floor(spare / 3)));
+    const hero = heroCap >= 3 ? pickPortrait(screen.you.id, playerPanelWidth(width) - 26, heroCap) : null;
+    heroArt = hero !== null ? hero.rows : [];
+    const heroCost = Math.max(0, heroArt.length + 2 - statsH);
+    const eW = enemyPanelWidth(width, m, true);
+    art = enemyArt(screen.enemies.map((e) => e.id), eW - 4, Math.min(spare - heroCost, 18));
+  }
+  let pData = pDataOf(heroArt);
+  const artH = () => art[0]?.length ?? 0;
+  const enemyRows = () => panelsOk ? enemyPanelHeight(artH()) : m;
+  const playerRows = () => playerPanelOk ? playerPanelHeight(pData) : youLines(screen, width, theme).length;
+  const cardRows = () => n === 0 ? 1 : boxesOk ? cardH * (twoRows ? 2 : 1) : n;
+  const need = () => 1 + 1 + enemyRows() + 1 + playerRows() + logL + targRow + 1 + cardRows() + 1;
+  if (need() > height && artH() > 0)
+    art = screen.enemies.map(() => []);
+  if (need() > height && heroArt.length > 0) {
+    heroArt = [];
+    pData = pDataOf(heroArt);
+  }
+  if (need() > height && logL > 0)
+    logL = 0;
+  if (need() > height && panelsOk)
+    panelsOk = false;
+  if (need() > height && playerPanelOk)
+    playerPanelOk = false;
+  if (need() > height && boxesOk) {
+    boxesOk = false;
+    twoRows = false;
+  }
+  const gaps = flexFill(height, need(), [3, 1]);
+  const out = [];
+  out.push(stripLine(screen, width, theme));
+  out.push("");
+  if (panelsOk) {
+    const eW = enemyPanelWidth(width, m, artH() > 0);
+    const blocks = screen.enemies.map((e, i) => {
+      const p = enemyPanel(enemyData(e, art[i] ?? []), eW, theme);
+      return screen.focusEnemy === i ? tintFocus(p, theme, accent) : p;
+    });
+    const rowW = rowWidth(m, eW, 1);
+    const leftPad = Math.max(0, width - rowW - 1);
+    out.push(...joinBlocks(blocks, blocks.map(() => eW), 1, leftPad));
+  } else {
+    for (const e of screen.enemies)
+      out.push(enemyLine(e, width, theme));
+  }
+  for (let i = 0;i < gaps[0]; i++)
+    out.push("");
+  out.push(threatLine(screen, width, theme));
+  if (playerPanelOk) {
+    const pW = playerPanelWidth(width);
+    for (const r of playerPanel(pData, pW, theme))
+      out.push(` ${r}`);
+  } else {
+    out.push(...youLines(screen, width, theme));
+  }
+  for (let i = 0;i < gaps[1]; i++)
+    out.push("");
+  if (logL > 0) {
+    const tail = screen.log.slice(-logL);
+    for (let i = 0;i < logL; i++) {
+      const msg = tail[i];
+      out.push(msg !== undefined ? theme.dim(` > ${msg}`) : "");
+    }
+  }
+  if (targeting !== null) {
+    const t = targeting;
+    const cur = (k) => k === t.focusIdx ? ">" : "";
+    const dmg = (d) => d !== null ? ` (${d})` : "";
+    const join = (parts, gap) => parts.join(gap);
+    const forms = [
+      () => `${t.prompt}: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}] ${x.name}${dmg(x.damage)}`), "  ")}`,
+      () => `${t.prompt}: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}] ${x.name}${dmg(x.damage)}`), " ")}`,
+      () => `目标: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}] ${x.name}${dmg(x.damage)}`), " ")}`,
+      () => `目标: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}]${dmg(x.damage)}`), " ")}`,
+      () => `目标: ${join(t.targets.map((x, k) => `${cur(k)}[${x.key}]`), "")}`
+    ];
+    const budget = Math.max(0, width - 2);
+    const line = forms.map((f) => f()).find((s) => visibleWidth(s) <= budget) ?? forms[forms.length - 1]();
+    out.push(theme.inverse(padClip(` ${line} `, width)));
+  }
+  out.push(theme.dim(rule(`手牌 ${n}`, width)));
+  if (n === 0) {
+    out.push(theme.dim("    (手中没有牌)"));
+  } else if (boxesOk) {
+    const perRow = twoRows ? Math.ceil(n / 2) : n;
+    const w = cardBoxWidth(width, perRow);
+    const typeRow = cardH >= 6;
+    const renderRow = (cards, baseIdx) => {
+      const blocks = cards.map((h, k) => {
+        const b = cardBox(cardData(h, typeRow), w, cardH, theme);
+        return screen.focusHand === baseIdx + k ? tintFocus(b, theme, accent) : b;
+      });
+      const gap = rowWidth(cards.length, w, 1) <= width ? 1 : 0;
+      const rowW = rowWidth(cards.length, w, gap);
+      const leftPad = Math.max(0, Math.floor((width - rowW) / 2));
+      out.push(...joinBlocks(blocks, blocks.map(() => w), gap, leftPad));
+    };
+    if (twoRows) {
+      renderRow(screen.hand.slice(0, perRow), 0);
+      renderRow(screen.hand.slice(perRow), perRow);
+    } else {
+      renderRow(screen.hand, 0);
+    }
+  } else {
+    screen.hand.forEach((h, i) => out.push(handLine(h, screen.focusHand === i, theme, accent)));
+  }
+  while (out.length < height - 1)
+    out.push("");
+  out[height - 1] = bottomBar(screen, width, theme);
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/listScreen.ts
+function renderListScreen(screen, width, height, theme, opts = {}) {
+  const out = [];
+  if (opts.bigTitle !== undefined) {
+    out.push("");
+    out.push(center(theme.bold(opts.bigTitle), width));
+  }
+  if (screen.intro.length > 0) {
+    out.push("");
+    for (const para of screen.intro) {
+      if (para.length === 0) {
+        out.push("");
+        continue;
+      }
+      for (const line of wrapPlain(para, Math.min(width - 4, 76))) {
+        out.push(`  ${line}`);
+      }
+    }
+  }
+  out.push("");
+  const listMax = Math.max(1, height - out.length);
+  out.push(...listLines(screen.list, width, theme, listMax, opts.accent));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/neow.ts
+var NEOW_INK = {
+  "=": "mouth",
+  "*": "glow",
+  "^": "teeth",
+  "@": "eye",
+  o: "eye"
+};
+function inkStyle(ink, run, theme) {
+  switch (ink) {
+    case "mouth":
+      return theme.fg(C.purple, run);
+    case "glow":
+      return theme.fg(C.gold, run);
+    case "teeth":
+      return theme.fg(C.bright, run);
+    case "eye":
+      return theme.dim(run);
+    case "hide":
+      return theme.fg(C.block, run);
+  }
+}
+function tintNeow(row, theme) {
+  const ink = (i2) => NEOW_INK[row[i2]] ?? "hide";
+  let out = "";
+  let i = 0;
+  while (i < row.length) {
+    const k = ink(i);
+    let j = i + 1;
+    while (j < row.length && ink(j) === k)
+      j++;
+    out += inkStyle(k, row.slice(i, j), theme);
+    i = j;
+  }
+  return out;
+}
+function renderNeow(screen, width, height, theme, accent = C.current) {
+  const items = screen.list.items;
+  const k = items.length;
+  if (k === 0)
+    return renderListScreen(screen, width, height, theme, { accent });
+  const sideNeow = width >= 108 ? pickNeow(width - 45, height - 3) : null;
+  const bW = sideNeow ? clamp(width - sideNeow.w - 9, 40, 76) : clamp(width - 8, 40, 76);
+  const buttons = items.map((it) => itemButton(it, bW - 4));
+  const bH = buttonBoxHeight(buttons);
+  const stackH = k * bH;
+  if (stackH + 1 > height)
+    return renderListScreen(screen, width, height, theme, { accent });
+  const stack = [];
+  items.forEach((it, i) => {
+    const box = buttonBox(buttons[i], bW, bH, theme);
+    stack.push(...screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box);
+  });
+  const out = [];
+  if (sideNeow) {
+    const artBlock = [
+      "",
+      ...sideNeow.rows.map((r) => tintNeow(r, theme)),
+      "",
+      center(theme.dim("涅奥"), sideNeow.w)
+    ];
+    out.push(...joinBlocks([artBlock, stack], [sideNeow.w, bW], 3, 2));
+  } else {
+    const art = pickNeow(width, height - stackH - 2);
+    const spare = height - stackH - 1;
+    if (spare >= art.h + 1) {
+      for (const r of art.rows)
+        out.push(center(tintNeow(r, theme), width));
+      out.push("");
+    }
+    const leftPad = Math.max(0, Math.floor((width - bW) / 2));
+    for (const line of stack)
+      out.push(" ".repeat(leftPad) + line);
+  }
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/text/compendium.ts
+var COMPENDIUM_CATEGORIES = [
+  { id: "red", label: "红色牌", unit: "张" },
+  { id: "green", label: "绿色牌", unit: "张" },
+  { id: "blue", label: "蓝色牌", unit: "张" },
+  { id: "purple", label: "紫色牌", unit: "张" },
+  { id: "colorless", label: "无色牌", unit: "张" },
+  { id: "status", label: "状态牌", unit: "张" },
+  { id: "curse", label: "诅咒牌", unit: "张" },
+  { id: "potion", label: "药水", unit: "瓶" },
+  { id: "relic", label: "遗物", unit: "件" },
+  { id: "power", label: "效果", unit: "项" }
+];
+var TYPE_ZH2 = {
+  attack: "攻击",
+  skill: "技能",
+  power: "能力",
+  status: "状态",
+  curse: "诅咒"
+};
+var RARITY_ZH = {
+  basic: "基础",
+  common: "普通",
+  uncommon: "罕见",
+  rare: "稀有",
+  boss: "首领",
+  special: "特殊",
+  starter: "初始",
+  shop: "商店",
+  event: "事件",
+  curse: "诅咒"
+};
+var CARD_COLOR = {
+  red: "red",
+  green: "green",
+  blue: "blue",
+  purple: "purple",
+  colorless: "colorless"
+};
+var CARD_RANK = {
+  basic: 0,
+  common: 1,
+  uncommon: 2,
+  rare: 3,
+  special: 4,
+  curse: 5
+};
+var RELIC_RANK = {
+  starter: 0,
+  common: 1,
+  uncommon: 2,
+  rare: 3,
+  boss: 4,
+  shop: 5,
+  event: 6,
+  special: 7
+};
+var POTION_RANK = {
+  common: 0,
+  uncommon: 1,
+  rare: 2
+};
+var POWER_RANK = {
+  buff: 0,
+  debuff: 1
+};
+function byRank(items, rank, table) {
+  return [...items].sort((a, b) => {
+    const ra = table[rank(a)] ?? Number.MAX_SAFE_INTEGER;
+    const rb = table[rank(b)] ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+}
+function compendiumCategory(id) {
+  return COMPENDIUM_CATEGORIES.find((c) => c.id === id);
+}
+function isCompendiumCardCategory(id) {
+  return CARD_COLOR[id] !== undefined || id === "status" || id === "curse";
+}
+function compendiumEntries(categoryId, bundle) {
+  if (isCompendiumCardCategory(categoryId)) {
+    const cards = [...bundle.cards.values()].filter((c) => {
+      if (categoryId === "status")
+        return c.type === "status";
+      if (categoryId === "curse")
+        return c.type === "curse";
+      if (c.type === "status" || c.type === "curse")
+        return false;
+      return c.color === CARD_COLOR[categoryId];
+    });
+    return byRank(cards, (c) => c.rarity, CARD_RANK).map((c) => ({
+      id: c.id,
+      name: cardName2(bundle, c.id, 0),
+      sub: `${TYPE_ZH2[c.type] ?? "?"} - ${RARITY_ZH[c.rarity] ?? "?"}`
+    }));
+  }
+  if (categoryId === "relic") {
+    const relics = byRank([...bundle.relics.values()], (r) => r.tier, RELIC_RANK);
+    return relics.map((r) => ({
+      id: r.id,
+      name: relicName(bundle, r.id),
+      sub: RARITY_ZH[r.tier] ?? "?"
+    }));
+  }
+  if (categoryId === "potion") {
+    const potions = byRank([...bundle.potions.values()], (p) => p.rarity, POTION_RANK);
+    return potions.map((p) => ({
+      id: p.id,
+      name: potionName(bundle, p.id),
+      sub: RARITY_ZH[p.rarity] ?? "?"
+    }));
+  }
+  const powers = [...bundle.powers.values()].filter((p) => p.hidden !== true);
+  return byRank(powers, (p) => p.kind, POWER_RANK).map((p) => ({
+    id: p.id,
+    name: powerName(bundle, p.id),
+    sub: p.kind === "debuff" ? "减益" : "增益"
+  }));
+}
+
+// src/cli/render/matchKeep.ts
+var BOARD_ROWS = 12;
+var PROMPT_W = 22;
+function slotLine(prefix, key, label, focused, enabled, theme, accent) {
+  const keyPart = `[${key ?? "."}]`;
+  if (focused) {
+    if (enabled)
+      return prefix + theme.bold(theme.fg(accent, `> ${keyPart} ${label}`));
+    return prefix + theme.bold(theme.fg(accent, `> ${keyPart}`)) + " " + theme.dim(label);
+  }
+  if (!enabled)
+    return prefix + theme.dim(`  ${keyPart} ${label}`);
+  return prefix + `  ${theme.bold(theme.fg(C.text, keyPart))} ${label}`;
+}
+function renderMatchKeep(screen, width, height, theme, accent = C.current) {
+  const mk = screen.matchKeep;
+  const textW = Math.max(1, Math.min(width - 4, 76));
+  const leftPad = Math.max(0, Math.floor((width - textW) / 2));
+  const left = " ".repeat(leftPad);
+  const intro = [];
+  for (const para of screen.intro) {
+    if (para.length === 0) {
+      intro.push("");
+      continue;
+    }
+    for (const line of wrapPlain(para, Math.max(1, textW - 2)))
+      intro.push(`  ${line}`);
+  }
+  const cardH = clamp(height - intro.length - BOARD_ROWS - 1, 3, 7);
+  let spare = height - (intro.length + BOARD_ROWS + 1 + cardH);
+  const topPad = Math.min(2, Math.max(0, spare));
+  spare -= topPad;
+  const introGap = spare >= 1 ? 1 : 0;
+  const out = [];
+  for (let i = 0;i < topPad; i++)
+    out.push("");
+  for (const line of intro)
+    out.push(left + padClip(line, textW));
+  if (introGap)
+    out.push("");
+  const promptI = mk.promptI;
+  for (const it of screen.list.items) {
+    if (it.i >= promptI)
+      continue;
+    out.push(slotLine(left, it.key, it.label, screen.list.focusI === it.i, it.enabled, theme, accent));
+  }
+  out.push("");
+  const promptLeft = " ".repeat(leftPad + Math.max(0, Math.floor((textW - PROMPT_W) / 2)));
+  if (mk.phase === "claim" && mk.reward) {
+    const r = mk.reward;
+    const card2 = {
+      key: "1",
+      cost: r.cost,
+      name: r.name,
+      color: CARD_TYPE_ACCENTS[r.type] ?? null,
+      type: TYPE_ZH2[r.type] ?? "",
+      targeted: false,
+      rules: r.rules,
+      dim: false,
+      note: null
+    };
+    const box = tintFocus(cardBox(card2, PROMPT_W, cardH, theme), theme, accent);
+    for (const line of box)
+      out.push(promptLeft + line);
+  } else if (mk.phase === "continue" || mk.phase === "claim") {
+    const label = mk.phase === "claim" ? "领取卡牌" : "继续";
+    const box = tintFocus(buttonBox({ key: "1", label, subs: [], enabled: true, note: null }, PROMPT_W, 3, theme), theme, accent);
+    for (const line of box)
+      out.push(promptLeft + line);
+  }
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/event.ts
+function renderEvent(screen, width, height, theme, accent = C.current) {
+  if (screen.matchKeep)
+    return renderMatchKeep(screen, width, height, theme, accent);
+  const items = screen.list.items;
+  const k = items.length;
+  const panelW = clamp(width - 8, 40, 78);
+  const inner2 = panelW - 4;
+  const story = [];
+  for (const para of screen.intro) {
+    if (para.length === 0)
+      story.push("");
+    else
+      story.push(...wrapPlain(para, inner2));
+  }
+  const panelH = story.length + 2;
+  const buttons = items.map((it) => itemButton(it, panelW - 4));
+  const bH = buttonBoxHeight(buttons);
+  if (k === 0 || panelH + 1 + k * bH > height) {
+    return renderListScreen(screen, width, height, theme, { accent });
+  }
+  const pad = " ".repeat(Math.max(0, Math.floor((width - panelW) / 2)));
+  const out = [];
+  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
+  for (const line of story)
+    out.push(`${pad}| ${padClip(line, inner2)} |`);
+  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
+  out.push("");
+  items.forEach((it, i) => {
+    const box = buttonBox(buttons[i], panelW, bH, theme);
+    for (const r of screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box)
+      out.push(pad + r);
+  });
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/shop.ts
+var QUOTE = '"金币换货，货换金币。"';
+function keyOf(items, i) {
+  return items.find((it) => it.i === i)?.key ?? ".";
+}
+function priceLabel(row, theme) {
+  if (row.sold)
+    return theme.dim("售罄");
+  if (!row.affordable)
+    return theme.dim(`需要 ${row.price} 金`);
+  return theme.fg(C.gold, `${row.price} 金`);
+}
+function priceLen(row) {
+  if (row.sold)
+    return 4;
+  if (!row.affordable)
+    return 8 + String(row.price).length;
+  return 3 + String(row.price).length;
+}
+function shopRowLine(row, screen, width, theme, accent) {
+  const focused = screen.list.focusI === row.i;
+  const cursor = focused ? "> " : "  ";
+  const key = `[${keyOf(screen.list.items, row.i)}]`;
+  const name = padClip(row.name, 20);
+  const tier = padClip(row.tier, 9);
+  const price = (row.affordable ? `${row.price} 金` : `需要 ${row.price} 金`).padStart(10);
+  const plain = `${cursor}${key} ${name} ${tier} ${price}  ${row.text}`;
+  if (row.sold)
+    return theme.dim(`${cursor}${key} ${name} ${tier}       售罄`);
+  if (focused)
+    return theme.bold(theme.fg(accent, padClip(plain, width)));
+  if (!row.affordable)
+    return theme.dim(plain);
+  return `${cursor}${theme.bold(key)} ${name} ${theme.dim(tier)} ${theme.fg(C.gold, price)}  ${theme.dim(row.text)}`;
+}
+function renderShop(screen, width, height, theme, accent = C.current) {
+  const nCards = screen.cards.length;
+  const cardH = cardBoxHeight(height);
+  const boxesOk = nCards > 0 && Math.floor((width - 2) / nCards) >= 12;
+  const removalData = {
+    key: keyOf(screen.list.items, screen.removal.i),
+    label: `移除卡牌  ${screen.removal.price} 金`,
+    subs: ["从你的牌组中移除一张牌"],
+    enabled: !screen.removal.used && screen.removal.affordable,
+    note: screen.removal.used ? "已经用过" : !screen.removal.affordable ? `需要 ${screen.removal.price} 金` : null
+  };
+  const removalH = buttonBoxHeight([removalData]);
+  const rowsNeeded = 1 + cardH + 1 + 1 + screen.relics.length + screen.potions.length + 1 + removalH + 1 + (screen.list.pages > 1 ? 1 : 0);
+  if (!boxesOk || rowsNeeded > height) {
+    return renderListScreen({ title: screen.title, intro: [], list: screen.list }, width, height, theme, { accent });
+  }
+  const out = [];
+  const spare = height - rowsNeeded;
+  if (width >= 108 && spare >= ART_MERCHANT.h) {
+    const text = ["", "", theme.dim(QUOTE)];
+    out.push(...joinBlocks([ART_MERCHANT.rows.map((r) => theme.dim(r)), text], [ART_MERCHANT.w, width - ART_MERCHANT.w - 6], 2, 2));
+  } else if (spare >= 2) {
+    out.push("");
+    out.push(center(theme.dim(QUOTE), width));
+  }
+  out.push(theme.dim(rule("卡牌", width)));
+  const w = clamp(Math.floor((width - 2) / nCards), 12, 22);
+  const gap = rowWidth(nCards, w, 1) <= width ? 1 : 0;
+  const rowW = rowWidth(nCards, w, gap);
+  const leftPad = Math.max(0, Math.floor((width - rowW) / 2));
+  const blocks = screen.cards.map((c) => {
+    const data = {
+      key: keyOf(screen.list.items, c.i),
+      cost: c.cost,
+      name: c.name,
+      color: CARD_TYPE_ACCENTS[c.cardType] ?? null,
+      type: "",
+      targeted: false,
+      rules: c.rules,
+      dim: c.sold || !c.affordable
+    };
+    const box = cardBox(data, w, cardH, theme);
+    return screen.list.focusI === c.i ? tintFocus(box, theme, accent) : box;
+  });
+  out.push(...joinBlocks(blocks, blocks.map(() => w), gap, leftPad));
+  let priceRow = " ".repeat(leftPad);
+  screen.cards.forEach((c, k) => {
+    const len = priceLen(c);
+    const inner2 = Math.max(0, Math.floor((w - len) / 2));
+    priceRow += " ".repeat(inner2) + priceLabel(c, theme) + " ".repeat(Math.max(0, w - inner2 - len));
+    if (k < nCards - 1)
+      priceRow += " ".repeat(gap);
+  });
+  out.push(priceRow);
+  out.push(theme.dim(rule("遗物 / 药水", width)));
+  for (const r of screen.relics)
+    out.push(shopRowLine(r, screen, width, theme, accent));
+  for (const p of screen.potions)
+    out.push(shopRowLine(p, screen, width, theme, accent));
+  out.push(theme.dim(rule("服务", width)));
+  const removalFocused = screen.list.focusI === screen.removal.i;
+  const bw = Math.min(width - 4, 44);
+  const removalBox = buttonBox(removalData, bw, removalH, theme);
+  for (const r of removalFocused ? tintFocus(removalBox, theme, accent) : removalBox)
+    out.push(`  ${r}`);
+  const leaveFocused = screen.list.focusI === screen.leave.i;
+  const leave = `${leaveFocused ? "> " : "  "}[Enter] 离开商店`;
+  out.push(leaveFocused ? theme.bold(theme.fg(accent, leave)) : `  ${theme.bold("[Enter]")} 离开商店`);
+  if (screen.list.pages > 1) {
+    out.push(theme.dim(`  第 ${screen.list.page + 1}/${screen.list.pages} 页 - [n] 下一页 [b] 上一页 - 快捷键作用于本页`));
+  }
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/rest.ts
+function renderRest(screen, width, height, theme, accent = C.current) {
+  const items = screen.list.items;
+  const k = items.length;
+  const bW = buttonBoxWidth(width, k);
+  const sideBySide = k > 0 && rowWidth(k, bW, 1) <= width;
+  const buttons = items.map((it) => itemButton(it, bW - 4));
+  const bH = buttonBoxHeight(buttons);
+  const introRows = screen.intro.length > 0 ? screen.intro.length + 1 : 0;
+  const need = bH + introRows + 1;
+  if (!sideBySide || need > height) {
+    return renderListScreen(screen, width, height, theme, { accent });
+  }
+  const out = [];
+  const spare = height - need;
+  if (spare >= ART_CAMPFIRE.h + 2) {
+    const topPad = Math.min(2, Math.max(0, Math.floor((spare - ART_CAMPFIRE.h - 1) / 3)));
+    for (let i = 0;i < topPad; i++)
+      out.push("");
+    for (const r of ART_CAMPFIRE.rows)
+      out.push(center(theme.fg("#ff8c3a", r), width));
+    out.push("");
+  }
+  for (const para of screen.intro) {
+    out.push(center(theme.dim(para), width));
+  }
+  if (screen.intro.length > 0)
+    out.push("");
+  const blocks = items.map((it, i) => {
+    const box = buttonBox(buttons[i], bW, bH, theme);
+    return screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box;
+  });
+  const leftPad = Math.max(0, Math.floor((width - rowWidth(k, bW, 1)) / 2));
+  out.push(...joinBlocks(blocks, blocks.map(() => bW), 1, leftPad));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/rewards.ts
+function keyOf2(items, i) {
+  return items.find((it) => it.i === i)?.key ?? ".";
+}
+function singleSubs(row, inner2) {
+  if (row.text === null)
+    return [];
+  return wrapPlain(row.text, Math.max(10, inner2 - 6)).slice(0, 2);
+}
+function renderRewards(screen, width, height, theme, accent = C.current) {
+  const panelW = Math.min(width - 4, 72);
+  const inner2 = panelW - 4;
+  const avail = inner2 - 1;
+  const cardH = cardBoxHeight(height);
+  const groupBoxes = (g) => g.items.length > 0 && clamp(Math.floor(avail / g.items.length), 0, 22) >= 12;
+  let bodyRows = 0;
+  for (const row of screen.rows) {
+    if (row.type === "single")
+      bodyRows += 1 + singleSubs(row, inner2).length;
+    else
+      bodyRows += 1 + (groupBoxes(row) ? cardH : row.items.length);
+  }
+  bodyRows += 2;
+  const panelH = bodyRows + 2;
+  if (panelH > height || panelW < 40) {
+    return renderListScreen({ title: screen.title, intro: [], list: screen.list }, width, height, theme, { accent });
+  }
+  const body = [];
+  const focusI = screen.list.focusI;
+  for (const row of screen.rows) {
+    if (row.type === "single") {
+      const focused = focusI === row.i;
+      const cursor = focused ? "> " : "  ";
+      const key = `[${keyOf2(screen.list.items, row.i)}]`;
+      const note = row.note !== null ? `  (${row.note})` : "";
+      const plain = `${cursor}${key} ${row.icon} ${row.label}${note}`;
+      if (!row.enabled)
+        body.push(theme.dim(plain));
+      else if (focused)
+        body.push(theme.bold(theme.fg(accent, plain)));
+      else
+        body.push(`${cursor}${theme.bold(key)} ${theme.fg(C.gold, row.icon)} ${row.label}${theme.dim(note)}`);
+      for (const line of singleSubs(row, inner2))
+        body.push(theme.dim(`      ${line}`));
+    } else {
+      body.push(theme.dim(row.title));
+      if (groupBoxes(row)) {
+        const w = clamp(Math.floor(avail / row.items.length), 12, 22);
+        const gap = rowWidth(row.items.length, w, 1) <= avail ? 1 : 0;
+        const blocks = row.items.map((it) => {
+          const data = {
+            key: keyOf2(screen.list.items, it.i),
+            cost: it.cost.length > 0 ? it.cost : null,
+            name: it.name,
+            color: CARD_TYPE_ACCENTS[it.cardType] ?? null,
+            type: "",
+            targeted: false,
+            rules: it.rules,
+            dim: !it.enabled,
+            note: it.note
+          };
+          const box = cardBox(data, w, cardH, theme);
+          return focusI === it.i ? tintFocus(box, theme, accent) : box;
+        });
+        body.push(...joinBlocks(blocks, blocks.map(() => w), gap, 1));
+      } else {
+        for (const it of row.items) {
+          const focused = focusI === it.i;
+          const cursor = focused ? "> " : "  ";
+          const key = `[${keyOf2(screen.list.items, it.i)}]`;
+          const note = it.note !== null ? `  (${it.note})` : "";
+          const plain = `${cursor}${key} ${it.name}${it.cost.length > 0 ? ` (${it.cost})` : ""}  ${it.rules[0] ?? ""}${note}`;
+          if (!it.enabled)
+            body.push(theme.dim(plain));
+          else if (focused)
+            body.push(theme.bold(theme.fg(accent, padClip(plain, inner2))));
+          else
+            body.push(plain);
+        }
+      }
+    }
+  }
+  body.push("");
+  {
+    const i = screen.continueI;
+    const focused = focusI === i;
+    const cursor = focused ? "> " : "  ";
+    const key = `[${keyOf2(screen.list.items, i)}]`;
+    const label = screen.list.items.find((it) => it.i === i)?.label ?? "继续";
+    const plain = `${cursor}${key} ${label}`;
+    body.push(focused ? theme.bold(theme.fg(accent, plain)) : `${cursor}${theme.bold(key)} ${label}`);
+  }
+  const pad = " ".repeat(Math.max(0, Math.floor((width - panelW) / 2)));
+  const out = [];
+  const top = Math.max(0, Math.min(2, Math.floor((height - panelH) / 3)));
+  for (let i = 0;i < top; i++)
+    out.push("");
+  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
+  for (const line of body)
+    out.push(`${pad}| ${padClip(line, inner2)} |`);
+  out.push(`${pad}+${"-".repeat(panelW - 2)}+`);
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/treasure.ts
+function renderTreasure(screen, width, height, theme, accent = C.current) {
+  const items = screen.list.items;
+  const k = items.length;
+  const bW = clamp(Math.floor((width - 2) / Math.max(1, k)), 18, 40);
+  const sideBySide = k > 0 && rowWidth(k, bW, 2) <= width - 2;
+  const buttons = items.map((it) => itemButton(it, bW - 4));
+  const bH = buttonBoxHeight(buttons);
+  const introRows = screen.intro.length + 1;
+  const need = bH + introRows + 1;
+  if (!sideBySide || need > height) {
+    return renderListScreen(screen, width, height, theme, { accent });
+  }
+  const out = [];
+  const spare = height - need;
+  if (spare >= ART_CHEST.h + 2) {
+    const topPad = Math.min(2, Math.max(0, Math.floor((spare - ART_CHEST.h - 1) / 3)));
+    for (let i = 0;i < topPad; i++)
+      out.push("");
+    for (const r of ART_CHEST.rows)
+      out.push(center(theme.fg(C.gold, r), width));
+    out.push("");
+  }
+  for (const para of screen.intro)
+    out.push(center(theme.dim(para), width));
+  out.push("");
+  const blocks = items.map((it, i) => {
+    const box = buttonBox(buttons[i], bW, bH, theme);
+    return screen.list.focusI === it.i ? tintFocus(box, theme, accent) : box;
+  });
+  const leftPad = Math.max(0, Math.floor((width - rowWidth(k, bW, 2)) / 2));
+  out.push(...joinBlocks(blocks, blocks.map(() => bW), 2, leftPad));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/gameOver.ts
+function renderGameOver(screen, width, height, theme, accent = C.current) {
+  const color = screen.victory ? C.gold : C.bad;
+  const letters = bigWord(screen.title);
+  const useBig = letters !== null && bigWordWidth(screen.title) <= width - 4;
+  const titleRows = useBig ? BIG_ROWS : 1;
+  const statsH = screen.stats.length + 2;
+  const listH = screen.list.items.length;
+  const need = titleRows + 1 + 1 + 1 + statsH + 1 + listH;
+  const padTop = Math.max(0, Math.min(2, Math.floor((height - need) / 3)));
+  const out = [];
+  for (let i = 0;i < padTop; i++)
+    out.push("");
+  if (useBig && height - padTop >= need) {
+    for (const r of letters)
+      out.push(center(theme.bold(theme.fg(color, r)), width));
+  } else {
+    out.push(center(theme.bold(theme.fg(color, `===  ${screen.title}  ===`)), width));
+  }
+  out.push("");
+  out.push(center(theme.dim(screen.subtitle), width));
+  out.push("");
+  const statsW = Math.min(width - 4, Math.max(24, screen.stats.reduce((m, s) => Math.max(m, visibleWidth(s)), 0) + 4));
+  const pad = " ".repeat(Math.max(0, Math.floor((width - statsW) / 2)));
+  out.push(`${pad}+${"-".repeat(statsW - 2)}+`);
+  for (const s of screen.stats)
+    out.push(`${pad}| ${padClip(s, statsW - 4)} |`);
+  out.push(`${pad}+${"-".repeat(statsW - 2)}+`);
+  out.push("");
+  const remaining = Math.max(1, height - out.length);
+  const list = listLines(screen.list, Math.max(20, width - pad.length), theme, remaining, accent);
+  for (const l of list)
+    out.push(pad + l);
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/overlays.ts
+function plainListBody(list, theme, maxLines, accent, width) {
+  const out = [];
+  const push = (line, enabled, focused) => {
+    if (!enabled)
+      out.push(theme.dim(line));
+    else
+      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
+  };
+  for (const item of list.items) {
+    const focused = list.focusI !== null && item.i === list.focusI;
+    const cursor = focused ? "> " : "  ";
+    const keyPart = item.key !== null && item.action !== null ? `[${item.key}] ` : item.key !== null ? `    ` : "    ";
+    const notePart = item.note !== null ? `  (${item.note})` : "";
+    const head = `${cursor}${keyPart}${item.label}${notePart}`;
+    if (item.sub === null) {
+      push(head, item.enabled, focused);
+      continue;
+    }
+    const oneLine = `${head}  - ${item.sub}`;
+    if (visibleWidth(oneLine) <= width) {
+      push(oneLine, item.enabled, focused);
+      continue;
+    }
+    push(head, item.enabled, focused);
+    for (const line of wrapPlain(item.sub, Math.max(10, width - 8))) {
+      out.push(theme.dim(`        ${line}`));
+    }
+  }
+  if (list.pages > 1)
+    out.push(theme.dim(`第 ${list.page + 1}/${list.pages} 页 - [n] 下一页 [b] 上一页`));
+  return out.slice(0, maxLines);
+}
+function choiceBody(o, theme, maxLines, accent) {
+  const out = [];
+  out.push(theme.dim(`选择 ${o.constraint}${o.canCancel ? "  (Esc 取消)" : ""}`));
+  out.push("");
+  for (const item of o.list.items) {
+    const focused = o.list.focusI !== null && item.i === o.list.focusI;
+    const cursor = focused ? "> " : "  ";
+    const mark = o.single ? "" : o.selected.includes(item.i) ? "[x] " : "[ ] ";
+    const line = `${cursor}[${item.key ?? " "}] ${mark}${item.label}`;
+    if (o.selected.includes(item.i))
+      out.push(theme.bold(theme.fg(C.gold, line)));
+    else
+      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
+  }
+  if (o.list.pages > 1)
+    out.push(theme.dim(`第 ${o.list.page + 1}/${o.list.pages} 页 - [n] 下一页 [b] 上一页`));
+  if (!o.single) {
+    out.push("");
+    out.push(theme.dim(`已选 ${o.selected.length} 张 - [Enter] 确认`));
+  }
+  return out.slice(0, maxLines);
+}
+var INSPECT_MAX_W = 38;
+var INSPECT_MIN_PAIR_W = 24;
+var INSPECT_GAP = 2;
+function inspectBody(rules, keywords) {
+  const body = [...rules];
+  if (keywords.length > 0) {
+    body.push("");
+    for (const k of keywords)
+      body.push(`${k.name}: ${k.text}`);
+  }
+  return body;
+}
+function inspectRows(overlay, width, height, theme) {
+  const alt = overlay.alt;
+  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
+  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
+  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
+  const current = {
+    caption: "当前",
+    data: {
+      key: null,
+      cost: overlay.cost,
+      name: overlay.name,
+      color: overlay.color,
+      type: overlay.type,
+      targeted: overlay.targeted,
+      rules: inspectBody(overlay.rules, overlay.keywords),
+      dim: false
+    }
+  };
+  const cols = [current];
+  if (paired && alt !== null) {
+    const other = {
+      caption: alt.side === "right" ? "升级后" : "未升级",
+      data: {
+        ...current.data,
+        cost: alt.cost,
+        name: alt.name,
+        rules: inspectBody(alt.rules, alt.keywords),
+        dim: true
+      }
+    };
+    cols.splice(alt.side === "right" ? 1 : 0, 0, other);
+  }
+  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
+  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
+  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
+  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
+  const gap = " ".repeat(INSPECT_GAP);
+  const out = [""];
+  if (paired)
+    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
+  for (let r = 0;r < h; r++)
+    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
+  out.push("");
+  const what = overlay.chip;
+  out.push(center(theme.dim(`${overlay.count > 1 ? `${what} ${overlay.index + 1}/${overlay.count} - ` : ""}[上/下/左/右] 切换  [Esc] 关闭`), width));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function powerDetailRows(overlay, width, height, theme) {
+  const w = Math.min(INSPECT_MAX_W, width - 4);
+  const rules = inspectBody(overlay.rules, overlay.keywords);
+  const data = {
+    key: null,
+    cost: null,
+    name: overlay.name,
+    color: overlay.color,
+    type: overlay.type,
+    targeted: false,
+    rules,
+    dim: false
+  };
+  const tallest = rules.reduce((m, l) => m + (l.length === 0 ? 1 : wrapPlain(l, w - 4).length), 0);
+  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - 3));
+  const box = cardBox(data, w, h, theme);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - w) / 2)));
+  const out = [""];
+  for (const row of box)
+    out.push(pad + row);
+  out.push("");
+  out.push(center(theme.dim("[Esc] 返回"), width));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function compendiumDetailRows(overlay, width, height, theme) {
+  const alt = overlay.alt;
+  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
+  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
+  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
+  const base = {
+    caption: "原版",
+    data: {
+      key: null,
+      cost: overlay.cost,
+      name: overlay.name,
+      color: overlay.color,
+      type: overlay.type,
+      targeted: overlay.targeted,
+      rules: inspectBody(overlay.rules, overlay.keywords),
+      dim: false
+    }
+  };
+  const cols = [base];
+  if (paired && alt !== null) {
+    cols.push({
+      caption: "升级版",
+      data: {
+        ...base.data,
+        cost: alt.cost,
+        name: alt.name,
+        rules: inspectBody(alt.rules, alt.keywords),
+        dim: true
+      }
+    });
+  }
+  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
+  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
+  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
+  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
+  const gap = " ".repeat(INSPECT_GAP);
+  const out = [""];
+  if (paired)
+    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
+  for (let r = 0;r < h; r++)
+    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
+  out.push("");
+  const navigation = overlay.prev === null || overlay.next === null ? "[Esc] 返回" : "[上/下/左/右] 切换  [Esc] 返回";
+  out.push(center(theme.dim(navigation), width));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function renderOverlay(overlay, width, height, theme, accent = C.current) {
+  const boxW = Math.min(width - 2, 76);
+  const bodyMax = Math.max(1, height - 4);
+  let title;
+  let body;
+  switch (overlay.kind) {
+    case "confirmQuit":
+      title = "退出？";
+      body = [
+        "离开尖塔，回到终端？",
+        theme.dim("每次行动后都会保存进度 - 随时可以继续。"),
+        "",
+        `${theme.bold("[y]")} 退出    ${theme.bold("[n]")} 继续游戏`
+      ];
+      break;
+    case "potionMenu": {
+      title = overlay.name;
+      const w = Math.min(width - 2, 76) - 4;
+      body = [
+        ...overlay.text !== null ? wrapPlain(overlay.text, w) : [],
+        overlay.targeted ? theme.dim("对目标投掷（需要战斗中）。") : theme.dim("随时可以饮用。"),
+        ...overlay.blocked !== null ? [theme.dim(`(${overlay.blocked})`)] : [],
+        "",
+        `${theme.bold("[u]")} 使用    ${theme.bold("[d]")} 丢弃    ${theme.bold("[Esc]")} 取消`
+      ];
+      break;
+    }
+    case "inspect":
+      return inspectRows(overlay, width, height, theme);
+    case "powerDetail":
+      return powerDetailRows(overlay, width, height, theme);
+    case "compendiumDetail":
+      return compendiumDetailRows(overlay, width, height, theme);
+    case "map": {
+      const out2 = renderMap(overlay.map, width, height, theme, accent);
+      return out2.slice(0, height).map((l) => padClip(l, width));
+    }
+    case "log": {
+      title = overlay.title;
+      const from = overlay.lines.length - Math.min(bodyMax, overlay.lines.length);
+      body = overlay.lines.slice(from).map((l, i) => from + i >= overlay.currentFrom ? theme.fg(C.text, l) : theme.dim(l));
+      if (body.length === 0)
+        body = [theme.dim("(还没有发生任何事)")];
+      break;
+    }
+    case "choice":
+      title = overlay.title;
+      body = choiceBody(overlay, theme, bodyMax, accent);
+      break;
+    case "list":
+      title = overlay.title;
+      body = plainListBody(overlay.list, theme, bodyMax, accent, boxW - 4);
+      break;
+  }
+  const box = boxLines(title, body.slice(0, bodyMax), boxW, theme);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - boxW) / 2)));
+  const out = box.map((l) => pad + l);
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/frame.ts
+var MIN_COLS = 80;
+var MIN_ROWS = 24;
+function tooSmall(size) {
+  const { cols, rows } = size;
+  const lines = new Array(rows).fill("");
+  const mid = Math.floor(rows / 2);
+  const msg1 = "终端太小";
+  const msg2 = `需要至少 ${MIN_COLS}x${MIN_ROWS}（当前 ${cols}x${rows}）`;
+  if (mid - 1 >= 0)
+    lines[mid - 1] = center(msg1, cols);
+  if (mid + 1 < rows)
+    lines[mid + 1] = center(msg2, cols);
+  return lines.map((l) => padClip(l, cols));
+}
+function potionCell(h, theme, full) {
+  return h.potions.map((p) => p === null ? theme.dim("-") : theme.fg(C.good, full ? p.name : p.letter)).join(full ? " " : "");
+}
+function headerLine(view, cols, theme) {
+  const h = view.header;
+  if (!h)
+    return "";
+  const keys = `${h.keys.emerald ? "绿" : "-"}${h.keys.ruby ? "红" : "-"}${h.keys.sapphire ? "蓝" : "-"}`;
+  const name = theme.fg(h.accent, h.name);
+  const seed = theme.dim(h.seed);
+  const build = (potions) => [
+    theme.fg(C.hp, `生命 ${h.hp}/${h.maxHp}`),
+    theme.fg(C.gold, `金币 ${h.gold}`),
+    `层${h.floor} 幕${h.act}`,
+    `进阶${h.ascension}`,
+    `钥:${keys}`,
+    `药水 ${potions}`,
+    `牌组 ${h.deckCount}`,
+    `遗物 ${h.relicCount}`,
+    name,
+    seed
+  ];
+  const ladder = (cells) => [
+    cells,
+    cells.slice(0, 9),
+    [cells[0], cells[1], cells[2], cells[3], cells[5], cells[6], cells[7], cells[8]],
+    [cells[0], cells[1], cells[2], cells[5], cells[6], cells[7], cells[8]]
+  ];
+  for (const full of [true, false]) {
+    for (const t of ladder(build(potionCell(h, theme, full)))) {
+      const line = ` ${t.join(" | ")}`;
+      if (visibleWidth(line) <= cols)
+        return line;
+    }
+  }
+  const narrow = ladder(build(potionCell(h, theme, false)));
+  return ` ${narrow[narrow.length - 1].join(" | ")}`;
+}
+function screenLabel(view) {
+  const s = view.screen;
+  switch (s.kind) {
+    case "menu":
+      return "主菜单";
+    case "map":
+      return `地图 - 第${s.act}幕`;
+    case "combat":
+      return `战斗 - 第${s.turn}回合`;
+    default:
+      return s.title;
+  }
+}
+function renderBody(view, cols, bodyH, theme) {
+  const a = view.accent;
+  if (view.overlay)
+    return renderOverlay(view.overlay, cols, bodyH, theme, a);
+  const s = view.screen;
+  switch (s.kind) {
+    case "menu":
+      return renderMenu(s, cols, bodyH, theme);
+    case "map":
+      return renderMap(s, cols, bodyH, theme, a);
+    case "combat":
+      return renderCombat(s, view.targeting, cols, bodyH, theme, a);
+    case "neow":
+      return renderNeow(s, cols, bodyH, theme, a);
+    case "event":
+      return renderEvent(s, cols, bodyH, theme, a);
+    case "shop":
+      return renderShop(s, cols, bodyH, theme, a);
+    case "rest":
+      return renderRest(s, cols, bodyH, theme, a);
+    case "rewards":
+      return renderRewards(s, cols, bodyH, theme, a);
+    case "treasure":
+      return renderTreasure(s, cols, bodyH, theme, a);
+    case "gameOver":
+      return renderGameOver(s, cols, bodyH, theme, a);
+  }
+}
+function renderFrame(view, size, theme) {
+  const cols = Math.max(1, size.cols);
+  const rows = Math.max(1, size.rows);
+  if (cols < MIN_COLS || rows < MIN_ROWS)
+    return tooSmall({ cols, rows });
+  const lines = [];
+  lines.push(headerLine(view, cols, theme));
+  lines.push(theme.dim(rule(screenLabel(view), cols)));
+  const bodyH = rows - 3;
+  const tip = tipHeight(bodyH);
+  const screenH = bodyH - tip;
+  const body = renderBody(view, cols, screenH, theme);
+  for (let i = 0;i < screenH; i++)
+    lines.push(body[i] ?? "");
+  const toastInPanel = tip > 0 ? view.toast : null;
+  if (tip > 0)
+    lines.push(...renderTooltip(view.tooltip, cols, tip, theme, toastInPanel));
+  const bottom = view.toast !== null && toastInPanel === null ? theme.inverse(padClip(` ${view.toast}`, cols)) : theme.dim(padClip(view.hint, cols));
+  lines.push(bottom);
+  return lines.map((l) => padClip(l, cols));
+}
+
+// src/engine/combat/intents.ts
+function computeIntent(ctx, idx) {
+  const combat = ctx.combat;
+  if (!combat)
+    return null;
+  const m = combat.monsters[idx];
+  if (!m || m.isDead || m.isEscaped || m.halfDead || !m.move)
+    return null;
+  const def = ctx.bundle.monsters.get(m.id);
+  const move = def?.moves[m.move];
+  if (!move)
+    return null;
+  const fallback = {
+    kind: move.intent,
+    moveId: m.move,
+    damage: null,
+    hits: 0,
+    block: 0,
+    allyBlock: 0,
+    powers: [],
+    cards: [],
+    heal: 0,
+    summons: [],
+    hpLoss: 0,
+    partial: true
+  };
+  try {
+    const combatClone = structuredClone(combat);
+    const runClone = structuredClone(ctx.run);
+    const queue = new ActionQueue;
+    const dryCtx = {
+      ...ctx,
+      run: runClone,
+      combat: combatClone,
+      queue,
+      rng: () => {
+        throw new Error("rng not available in intent dry-run");
+      },
+      rt: { pending: null, currentItem: null, combatOver: null },
+      emit: () => {},
+      requestChoice: () => {
+        throw new Error("choice not available in intent dry-run");
+      }
+    };
+    const snapshot = (list) => new Map(list.map((p) => [p.id, p.amount]));
+    const playerBefore = snapshot(combatClone.player.powers);
+    const monsterBefore = combatClone.monsters.map((mm) => snapshot(mm.powers));
+    const monsterHpBefore = combatClone.monsters.map((mm) => mm.hp);
+    const playerHpBefore = runClone.hp;
+    let partial = false;
+    try {
+      move.execute(dryCtx, combatClone.monsters[idx]);
+    } catch {
+      partial = true;
+    }
+    let damage = null;
+    let hits = 0;
+    let block = 0;
+    let allyBlock = 0;
+    let heal = 0;
+    let hpLoss = 0;
+    const powers = [];
+    const cards = [];
+    const summons = [];
+    for (let a = queue.pop();a !== undefined; a = queue.pop()) {
+      if (a.kind === "damage" && a.target.kind === "player" && a.info.type === "attack") {
+        damage = a.info.amount;
+        hits++;
+      } else if (a.kind === "gainBlock" && a.target.kind === "monster") {
+        if (a.target.idx === idx)
+          block += a.amount;
+        else
+          allyBlock += a.amount;
+      } else if (a.kind === "applyPower") {
+        const target = a.target.kind === "player" ? "you" : a.target.kind === "monster" && a.target.idx === idx ? "self" : "ally";
+        const seen = powers.find((p) => p.powerId === a.powerId && p.target === target);
+        if (seen)
+          seen.amount += a.amount;
+        else
+          powers.push({ powerId: a.powerId, amount: a.amount, target });
+      } else if (a.kind === "makeTempCard") {
+        const seen = cards.find((c) => c.defId === a.defId && c.dest === a.dest);
+        if (seen)
+          seen.n += a.n;
+        else
+          cards.push({ defId: a.defId, n: a.n, dest: a.dest });
+      } else if (a.kind === "heal" && a.target.kind === "monster") {
+        heal += a.amount;
+      } else if (a.kind === "loseHp" && a.target.kind === "player") {
+        hpLoss += a.amount;
+      } else if (a.kind === "spawnMonster") {
+        summons.push(a.monsterId);
+      }
+    }
+    const addPower = (powerId, delta, target) => {
+      if (delta === 0)
+        return;
+      const seen = powers.find((p) => p.powerId === powerId && p.target === target);
+      if (seen)
+        seen.amount += delta;
+      else
+        powers.push({ powerId, amount: delta, target });
+    };
+    const diff = (before, after, target) => {
+      for (const p of after)
+        addPower(p.id, p.amount - (before.get(p.id) ?? 0), target);
+      for (const [id, amount] of before) {
+        if (!after.some((p) => p.id === id))
+          addPower(id, -amount, target);
+      }
+    };
+    diff(playerBefore, combatClone.player.powers, "you");
+    combatClone.monsters.forEach((mm, i) => {
+      diff(monsterBefore[i] ?? new Map, mm.powers, i === idx ? "self" : "ally");
+      heal += Math.max(0, mm.hp - (monsterHpBefore[i] ?? mm.hp));
+    });
+    hpLoss += Math.max(0, playerHpBefore - runClone.hp);
+    return {
+      kind: move.intent,
+      moveId: m.move,
+      damage,
+      hits,
+      block,
+      allyBlock,
+      powers,
+      cards,
+      heal,
+      summons,
+      hpLoss,
+      partial
+    };
+  } catch {
+    return fallback;
+  }
+}
+function getIntents(state, bundle) {
+  if (!state.combat)
+    return [];
+  const ctx = {
+    run: state.run,
+    combat: state.combat,
+    queue: new ActionQueue,
+    bundle,
+    rt: { pending: null, currentItem: null, combatOver: null },
+    rng: () => {
+      throw new Error("rng not available in intent computation");
+    },
+    asc: state.run.ascension,
+    emit: () => {},
+    requestChoice: () => {
+      throw new Error("choice not available in intent computation");
+    }
+  };
+  return state.combat.monsters.map((_, i) => computeIntent(ctx, i));
+}
+
+// src/engine/combat/preview.ts
+function worthPreviewing(bundle, card2) {
+  const def = bundle.cards.get(card2.defId);
+  if (!def)
+    return false;
+  return def.values.damage !== undefined || def.values.block !== undefined;
+}
+function computeCardPreview(ctx, iid, targetIdx) {
+  const combat = ctx.combat;
+  if (!combat)
+    return null;
+  const card2 = combat.cards[iid];
+  if (!card2 || !worthPreviewing(ctx.bundle, card2))
+    return null;
+  const def = ctx.bundle.cards.get(card2.defId);
+  if (!def)
+    return null;
+  try {
+    const combatClone = structuredClone(combat);
+    const runClone = structuredClone(ctx.run);
+    const queue = new ActionQueue;
+    const cardClone = combatClone.cards[iid];
+    if (!cardClone)
+      return null;
+    const dryCtx = {
+      ...ctx,
+      run: runClone,
+      combat: combatClone,
+      queue,
+      rng: () => {
+        throw new Error("rng not available in card preview");
+      },
+      rt: { pending: null, currentItem: null, combatOver: null },
+      emit: () => {},
+      requestChoice: () => {
+        throw new Error("choice not available in card preview");
+      },
+      card: cardClone,
+      target: targetIdx,
+      energyOnUse: cardClone.cost === -1 ? foldHook(ctx, PLAYER, "modifyXCost", combatClone.player.energy) : combatClone.player.energy,
+      upgraded: cardClone.upgrades > 0
+    };
+    let partial = false;
+    try {
+      if (def.primitives) {
+        const run = ctx.bundle.effects.get("__primitives");
+        if (!run)
+          throw new Error("primitives runner not registered");
+        run(dryCtx, def);
+      }
+      def.onPlay?.(dryCtx);
+    } catch {
+      partial = true;
+    }
+    let damage = null;
+    let hits = 0;
+    let block = 0;
+    for (let a = queue.pop();a !== undefined; a = queue.pop()) {
+      if (a.kind === "damage" && a.target.kind === "monster" && a.info.type === "attack") {
+        damage = a.info.amount;
+        hits++;
+      } else if (a.kind === "damageAllMonsters" && a.info.type === "attack") {
+        damage = a.amounts[targetIdx] ?? a.amounts[0] ?? 0;
+        hits++;
+      } else if (a.kind === "gainBlock" && a.target.kind === "player") {
+        block += a.amount;
+      }
+    }
+    if (damage === null && block === 0 && !partial)
+      return null;
+    return { damage, hits, block, partial };
+  } catch {
+    return null;
+  }
+}
+function previewCardAt(state, bundle, iid, targetIdx) {
+  if (!state.combat)
+    return null;
+  return computeCardPreview(previewCtx(state, bundle), iid, targetIdx);
+}
+function getCardPreviews(state, bundle, targetIdx) {
+  if (!state.combat)
+    return [];
+  const ctx = previewCtx(state, bundle);
+  return state.combat.player.piles.hand.map((iid) => computeCardPreview(ctx, iid, targetIdx));
+}
+function previewCtx(state, bundle) {
+  return {
+    run: state.run,
+    combat: state.combat,
+    queue: new ActionQueue,
+    bundle,
+    rt: { pending: null, currentItem: null, combatOver: null },
+    rng: () => {
+      throw new Error("rng not available in card preview");
+    },
+    asc: state.run.ascension,
+    emit: () => {},
+    requestChoice: () => {
+      throw new Error("choice not available in card preview");
+    }
+  };
 }
 
 // data/corpus/relics.json
@@ -51649,126 +51894,6 @@ function toAscii(s) {
   return out;
 }
 
-// src/cli/text/compendium.ts
-var COMPENDIUM_CATEGORIES = [
-  { id: "red", label: "红色牌", unit: "张" },
-  { id: "green", label: "绿色牌", unit: "张" },
-  { id: "blue", label: "蓝色牌", unit: "张" },
-  { id: "purple", label: "紫色牌", unit: "张" },
-  { id: "colorless", label: "无色牌", unit: "张" },
-  { id: "status", label: "状态牌", unit: "张" },
-  { id: "curse", label: "诅咒牌", unit: "张" },
-  { id: "potion", label: "药水", unit: "瓶" },
-  { id: "relic", label: "遗物", unit: "件" },
-  { id: "power", label: "效果", unit: "项" }
-];
-var TYPE_ZH2 = {
-  attack: "攻击",
-  skill: "技能",
-  power: "能力",
-  status: "状态",
-  curse: "诅咒"
-};
-var RARITY_ZH = {
-  basic: "基础",
-  common: "普通",
-  uncommon: "罕见",
-  rare: "稀有",
-  boss: "首领",
-  special: "特殊",
-  starter: "初始",
-  shop: "商店",
-  event: "事件",
-  curse: "诅咒"
-};
-var CARD_COLOR = {
-  red: "red",
-  green: "green",
-  blue: "blue",
-  purple: "purple",
-  colorless: "colorless"
-};
-var CARD_RANK = {
-  basic: 0,
-  common: 1,
-  uncommon: 2,
-  rare: 3,
-  special: 4,
-  curse: 5
-};
-var RELIC_RANK = {
-  starter: 0,
-  common: 1,
-  uncommon: 2,
-  rare: 3,
-  boss: 4,
-  shop: 5,
-  event: 6,
-  special: 7
-};
-var POTION_RANK = {
-  common: 0,
-  uncommon: 1,
-  rare: 2
-};
-var POWER_RANK = {
-  buff: 0,
-  debuff: 1
-};
-function byRank(items, rank, table) {
-  return [...items].sort((a, b) => {
-    const ra = table[rank(a)] ?? Number.MAX_SAFE_INTEGER;
-    const rb = table[rank(b)] ?? Number.MAX_SAFE_INTEGER;
-    return ra - rb;
-  });
-}
-function compendiumCategory(id) {
-  return COMPENDIUM_CATEGORIES.find((c) => c.id === id);
-}
-function isCompendiumCardCategory(id) {
-  return CARD_COLOR[id] !== undefined || id === "status" || id === "curse";
-}
-function compendiumEntries(categoryId, bundle) {
-  if (isCompendiumCardCategory(categoryId)) {
-    const cards = [...bundle.cards.values()].filter((c) => {
-      if (categoryId === "status")
-        return c.type === "status";
-      if (categoryId === "curse")
-        return c.type === "curse";
-      if (c.type === "status" || c.type === "curse")
-        return false;
-      return c.color === CARD_COLOR[categoryId];
-    });
-    return byRank(cards, (c) => c.rarity, CARD_RANK).map((c) => ({
-      id: c.id,
-      name: cardName2(bundle, c.id, 0),
-      sub: `${TYPE_ZH2[c.type] ?? "?"} - ${RARITY_ZH[c.rarity] ?? "?"}`
-    }));
-  }
-  if (categoryId === "relic") {
-    const relics = byRank([...bundle.relics.values()], (r) => r.tier, RELIC_RANK);
-    return relics.map((r) => ({
-      id: r.id,
-      name: relicName(bundle, r.id),
-      sub: RARITY_ZH[r.tier] ?? "?"
-    }));
-  }
-  if (categoryId === "potion") {
-    const potions = byRank([...bundle.potions.values()], (p) => p.rarity, POTION_RANK);
-    return potions.map((p) => ({
-      id: p.id,
-      name: potionName(bundle, p.id),
-      sub: RARITY_ZH[p.rarity] ?? "?"
-    }));
-  }
-  const powers = [...bundle.powers.values()].filter((p) => p.hidden !== true);
-  return byRank(powers, (p) => p.kind, POWER_RANK).map((p) => ({
-    id: p.id,
-    name: powerName(bundle, p.id),
-    sub: p.kind === "debuff" ? "减益" : "增益"
-  }));
-}
-
 // src/cli/text/logfmt.ts
 function isObj(v) {
   return typeof v === "object" && v !== null;
@@ -52897,6 +53022,50 @@ function buildEvent(g, room, page, focusI, bundle) {
     const translated = zhEventText(text);
     return toAscii(zhEventContentNames(translated, bundle));
   };
+  if (view.matchKeep) {
+    const mk = view.matchKeep;
+    const opts = view.options;
+    const count = mk.phase === "flip" ? Math.min(opts.length, mk.promptI) : Math.min(opts.length, mk.promptI + 1);
+    let focusIdx;
+    if (mk.phase === "flip") {
+      focusIdx = focusI !== null && focusI >= 0 && focusI < count ? focusI : mk.defaultFocus;
+    } else {
+      focusIdx = mk.promptI;
+    }
+    focusIdx = Math.max(0, Math.min(focusIdx, count - 1));
+    const digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+    const items2 = opts.slice(0, count).map((opt, i) => {
+      let key = ".";
+      if (i < mk.promptI) {
+        if (mk.phase === "flip" && opt.enabled) {
+          if (focusIdx < 10)
+            key = i < 10 ? digits[i] : ".";
+          else if (i === 10)
+            key = "1";
+          else if (i === 11)
+            key = "2";
+        }
+      } else {
+        key = "1";
+      }
+      return {
+        key,
+        i,
+        label: localize(opt.label),
+        sub: null,
+        enabled: i < mk.promptI ? mk.phase === "flip" && opt.enabled : opt.enabled,
+        note: null,
+        action: cmd({ cmd: "eventOption", i })
+      };
+    });
+    return {
+      kind: "event",
+      title: toAscii(title),
+      intro: [localize(view.summary)],
+      list: { items: items2, page: 0, pages: 1, total: count, focusI: focusIdx },
+      matchKeep: mk
+    };
+  }
   const items = view.options.map((opt, i) => ({
     label: localize(opt.label),
     enabled: opt.enabled,
@@ -54119,6 +54288,17 @@ function listScreenFocus(g, room, screen, bundle, accent) {
   const idx = screen.list.focusI;
   if (idx === null)
     return { count, idx: null, tooltip: null };
+  if (room.kind === "event" && screen.matchKeep) {
+    const mk = screen.matchKeep;
+    if (mk.phase === "claim" && idx === mk.promptI && mk.reward) {
+      return {
+        count,
+        idx,
+        tooltip: tipCard(bundle, mk.reward.defId, mk.reward.upgrades, mk.reward.cost)
+      };
+    }
+    return { count, idx, tooltip: tipChoiceItem(screen.list, idx, accent) };
+  }
   if (room.kind === "shop") {
     const shop = room.shop;
     let k = idx;
@@ -54276,6 +54456,15 @@ function hintFor(mode, view) {
     case "treasure":
     case "event": {
       const s = view.screen;
+      if (s.kind === "event" && s.matchKeep) {
+        const mk = s.matchKeep;
+        if (mk.phase === "claim")
+          return "[1/Enter] 领取  [q] 退出";
+        if (mk.phase === "continue")
+          return "[1/Enter] 继续  [q] 退出";
+        const digits = (s.list.focusI ?? mk.defaultFocus) < 10 ? "1-0" : "1-2";
+        return `[方向键] 选择  [${digits}/Enter] 翻开  [d/r/p] 牌组  [q] 退出`;
+      }
       const paging = s.list.pages > 1 ? "  [n/b] 翻页" : "";
       return `[1-9] 选择${paging}  [d/r/p] 牌组/遗物/药水  [m] 地图  [q] 退出`;
     }
@@ -54443,6 +54632,20 @@ function focusKeys(key, view) {
   if (key.kind === "up" || key.kind === "left")
     return focusStep(view, -1);
   return null;
+}
+function matchKeepFocus(key, view, s) {
+  const mk = s.matchKeep;
+  if (!mk || mk.phase !== "flip")
+    return null;
+  const delta = key.kind === "tab" || key.kind === "down" || key.kind === "right" ? 1 : key.kind === "shiftTab" || key.kind === "up" || key.kind === "left" ? -1 : null;
+  if (delta === null)
+    return null;
+  const slots = s.list.items.filter((it) => it.i < mk.promptI && it.enabled);
+  if (slots.length === 0)
+    return null;
+  const cur = view.focusIdx ?? mk.defaultFocus;
+  const next = delta === 1 ? slots.find((it) => it.i > cur)?.i ?? slots[0].i : [...slots].reverse().find((it) => it.i < cur)?.i ?? slots[slots.length - 1].i;
+  return ui({ type: "focusSet", scope: "event", idx: next });
 }
 function focusedItem(items, view) {
   if (view.focusIdx === null)
@@ -54861,6 +55064,20 @@ function dispatch(key, view) {
           return ui({ type: "focusClear" });
         return s.kind === "gameOver" ? ui({ type: "backToMenu" }) : null;
       }
+      if (s.kind === "event" && s.matchKeep) {
+        const focus2 = matchKeepFocus(key, view, s);
+        if (focus2)
+          return focus2;
+        if (key.kind === "enter")
+          return selectItem(focusedItem(s.list.items, view));
+        if (key.kind !== "char")
+          return null;
+        const ch2 = key.ch;
+        const item = s.list.items.find((it) => it.key === ch2 && it.key !== ".");
+        if (item)
+          return selectItem(item);
+        return globalRunKeys(ch2, view);
+      }
       if (key.kind === "enter") {
         const item = focusedItem(s.list.items, view);
         if (item !== null)
@@ -55057,6 +55274,19 @@ function runApp(deps) {
       }
       if (prev.run.room?.kind !== next.run.room?.kind) {
         ui2 = { ...ui2, page: 0, mapScroll: 0, focus: null };
+      }
+      if (next.run.room?.kind === "event") {
+        const nextView = buildView(next, ui2, bundle);
+        const s = nextView.screen;
+        if (s.kind === "event" && s.matchKeep) {
+          const fresh = buildView(next, { ...ui2, focus: null }, bundle).screen;
+          if (fresh.kind === "event" && fresh.matchKeep) {
+            ui2 = {
+              ...ui2,
+              focus: fresh.list.focusI === null ? null : { scope: "event", idx: fresh.list.focusI }
+            };
+          }
+        }
       }
       if (next.run.room?.kind === "gameOver") {
         saves.deleteSave();
@@ -65179,5 +65409,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=A5826096EC8A204064756E2164756E21
-//# sourceMappingURL=chunk-gvnmynje.js.map
+//# debugId=2F36358FC9B4C46464756E2164756E21
+//# sourceMappingURL=chunk-8fmjsbge.js.map

@@ -4,7 +4,7 @@
 // items the View exposes, so the keymap and the renderer can never disagree.
 
 import type { Key } from "../term/keys";
-import type { View, ListItemView } from "../state/view";
+import type { View, ListItemView, SimpleListScreen } from "../state/view";
 import { LIST_PAGE_SIZE } from "../state/view";
 import { cmd, ui, type KeyAction } from "./actions";
 
@@ -58,6 +58,29 @@ function focusKeys(key: Key, view: View): KeyAction | null {
   if (key.kind === "down" || key.kind === "right") return focusStep(view, 1);
   if (key.kind === "up" || key.kind === "left") return focusStep(view, -1);
   return null;
+}
+
+/** Match and Keep moves between enabled slots only. The cursor is allowed to
+ *  rest on the first card after turning it face up (it is disabled then), so
+ *  the next arrow press has to look strictly past the current index. */
+function matchKeepFocus(key: Key, view: View, s: SimpleListScreen): KeyAction | null {
+  const mk = s.matchKeep;
+  if (!mk || mk.phase !== "flip") return null;
+  const delta =
+    key.kind === "tab" || key.kind === "down" || key.kind === "right"
+      ? 1
+      : key.kind === "shiftTab" || key.kind === "up" || key.kind === "left"
+        ? -1
+        : null;
+  if (delta === null) return null;
+  const slots = s.list.items.filter((it) => it.i < mk.promptI && it.enabled);
+  if (slots.length === 0) return null;
+  const cur = view.focusIdx ?? mk.defaultFocus;
+  const next =
+    delta === 1
+      ? (slots.find((it) => it.i > cur)?.i ?? slots[0]!.i)
+      : ([...slots].reverse().find((it) => it.i < cur)?.i ?? slots[slots.length - 1]!.i);
+  return ui({ type: "focusSet", scope: "event", idx: next });
 }
 
 /** The list item the focus cursor points at (list screens + list overlays). */
@@ -443,6 +466,22 @@ function dispatch(key: Key, view: View): KeyAction | null {
         // the run is already over on the game-over screen, so Esc may leave;
         // everywhere else Esc must not drop the player out of a live run
         return s.kind === "gameOver" ? ui({ type: "backToMenu" }) : null;
+      }
+      if (s.kind === "event" && s.matchKeep) {
+        // The board renumbers itself from the cursor's half (1-0 or 1-2),
+        // so pick the row by the key actually shown on screen. Arrows only
+        // walk enabled slots while flipping; the reward / continue prompt is
+        // the only focusable item once the two cards are face up.
+        const focus = matchKeepFocus(key, view, s);
+        if (focus) return focus;
+        if (key.kind === "enter") return selectItem(focusedItem(s.list.items, view));
+        if (key.kind !== "char") return null;
+        const ch = key.ch;
+        // A dot is the board's placeholder for a row outside the current
+        // numeric range, not a shortcut for the first such row.
+        const item = s.list.items.find((it) => it.key === ch && it.key !== ".");
+        if (item) return selectItem(item);
+        return globalRunKeys(ch, view);
       }
       if (key.kind === "enter") {
         // Enter activates the focus cursor; without one it keeps its

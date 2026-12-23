@@ -229,6 +229,24 @@ export interface EventServices {
   goToBoss(): void;
 }
 
+/** The structured part of a Match and Keep screen. The options still carry the
+ *  12 grid slots and, once two cards are face up, the single confirmation row;
+ *  this tells the renderer which layout and cursor that screen needs. */
+export interface EventMatchKeepView {
+  phase: "flip" | "claim" | "continue";
+  /** item index the cursor must rest on whenever the player is not moving it */
+  defaultFocus: number;
+  remaining: number;
+  /** the face-up pair's card when waiting to be claimed; null otherwise */
+  reward: { defId: CardId; upgrades: number } | null;
+}
+
+export interface EventScreen {
+  summary: string;
+  options: EventOption[];
+  matchKeep?: EventMatchKeepView;
+}
+
 export interface EventDef {
   id: EventId;
   name: string;
@@ -236,7 +254,7 @@ export interface EventDef {
   canSpawn?(run: RunState): boolean;
   /** build the current screen from run.room (event variant) state. MUST be
    *  side-effect free and consume no rng - it can be re-rendered any time. */
-  build(ctx: EffectCtx): { summary: string; options: EventOption[] };
+  build(ctx: EffectCtx): EventScreen;
   /** one-time setup rolls, fired right after the event room is entered */
   onEnter?(ctx: EffectCtx): void;
   /** victory handler for combats started via EventServices.startCombat; must

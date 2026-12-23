@@ -19,6 +19,7 @@ import type { OrbInstance, PowerInstance } from "../../engine/combat/combatState
 import { restHealAmount } from "../../engine/run/rest";
 import { MAP_HEIGHT } from "../../engine/run/mapGen";
 import { buildEventScreen } from "../../engine/run/eventRuntime";
+import { cardRulesText } from "./cardtext";
 import { RngRegistry } from "../../engine/core/rngRegistry";
 import { ActionQueue } from "../../engine/core/queue";
 import {
@@ -359,6 +360,26 @@ export interface EventOptionView {
 export interface EventScreenView {
   summary: string;
   options: EventOptionView[];
+  matchKeep?: EventMatchKeepView;
+}
+
+export interface EventMatchKeepRewardView {
+  defId: string;
+  upgrades: number;
+  name: string;
+  cost: string;
+  type: string;
+  rules: string[];
+}
+
+/** The memory game's own screen state: which phase the room is in, where the
+ *  cursor defaults, and (while claiming) the face-up card as a view-only box. */
+export interface EventMatchKeepView {
+  phase: "flip" | "claim" | "continue";
+  defaultFocus: number;
+  remaining: number;
+  promptI: number;
+  reward: EventMatchKeepRewardView | null;
 }
 
 /** Read-only EffectCtx over live state (mirrors tests/fuzz/realRun.test.ts):
@@ -385,9 +406,35 @@ export function buildEventView(state: GameState, bundle: ContentBundle): EventSc
   const ctx = readonlyEventCtx(state, bundle);
   const screen = buildEventScreen(ctx);
   if (!screen) return null;
+  let matchKeep: EventMatchKeepView | undefined;
+  if (screen.matchKeep) {
+    const mk = screen.matchKeep;
+    let reward: EventMatchKeepRewardView | null = null;
+    if (mk.reward) {
+      const def = bundle.cards.get(mk.reward.defId);
+      reward = {
+        defId: mk.reward.defId,
+        upgrades: mk.reward.upgrades,
+        name: cardName(bundle, mk.reward.defId, mk.reward.upgrades),
+        cost: def ? costText(masterCardCost(def, mk.reward.upgrades)) : "?",
+        type: def?.type ?? "",
+        rules: cardRulesText(mk.reward.defId, mk.reward.upgrades)
+          .split("\n")
+          .filter((line) => line.trim().length > 0),
+      };
+    }
+    matchKeep = {
+      phase: mk.phase,
+      defaultFocus: mk.defaultFocus,
+      remaining: mk.remaining,
+      promptI: 12,
+      reward,
+    };
+  }
   return {
     summary: screen.summary,
     options: screen.options.map((o) => ({ label: o.label, enabled: o.enabled(ctx) })),
+    ...(matchKeep ? { matchKeep } : {}),
   };
 }
 
