@@ -240,13 +240,15 @@ export const eventRelics: RelicDef[] = [
   },
   {
     // "At the start of your turn, Upgrade a random card in your hand for the
-    // rest of combat." miscRng per the game's implementation.
+    // rest of combat." The game waits until the hand has been drawn for the
+    // turn; the pre-draw hook would see the previous hand already discarded.
+    // miscRng per the game's implementation.
     id: "WARPED_TONGS",
     name: "Warped Tongs",
     tier: "event",
     pool: "shared",
     hooks: {
-      atStartOfTurn: (ctx) => {
+      atStartOfTurnPostDraw: (ctx) => {
         const combat = ctx.combat!;
         const candidates = combat.player.piles.hand.filter((iid) => canUpgradeInCombat(ctx, combat.cards[iid]!));
         if (candidates.length === 0) return;

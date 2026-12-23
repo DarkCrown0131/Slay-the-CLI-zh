@@ -20616,7 +20616,7 @@ var eventRelics = [
     tier: "event",
     pool: "shared",
     hooks: {
-      atStartOfTurn: (ctx) => {
+      atStartOfTurnPostDraw: (ctx) => {
         const combat = ctx.combat;
         const candidates = combat.player.piles.hand.filter((iid2) => canUpgradeInCombat3(ctx, combat.cards[iid2]));
         if (candidates.length === 0)
@@ -29437,7 +29437,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.4",
+  version: "0.12.5",
   private: true,
   type: "module",
   scripts: {
@@ -65179,5 +65179,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=5BE1EE4609C3610864756E2164756E21
-//# sourceMappingURL=chunk-62n0b5xb.js.map
+//# debugId=A5826096EC8A204064756E2164756E21
+//# sourceMappingURL=chunk-gvnmynje.js.map
