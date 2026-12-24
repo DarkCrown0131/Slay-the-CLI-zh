@@ -44718,7 +44718,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.8",
+  version: "0.12.9",
   private: true,
   type: "module",
   scripts: {
@@ -53043,8 +53043,8 @@ function buildGameOver(g, room, page, focusI, bundle) {
   const scorePage = Math.max(0, Math.min(page, scorePages - 1));
   const elapsed = formatPlayTime(g.run.score?.playTimeMs ?? 0);
   const items = [
-    { label: "再来一局", action: ui({ type: "rerun" }) },
-    { label: "主菜单", action: ui({ type: "backToMenu" }) }
+    { label: "再来一局", sub: "同样的英雄，下一个种子", action: ui({ type: "rerun" }) },
+    { label: "主菜单", sub: "返回主菜单", action: ui({ type: "backToMenu" }) }
   ];
   return {
     kind: "gameOver",
@@ -54564,13 +54564,18 @@ function scoreCell(item, colW, theme) {
   const color = item.points < 0 ? C.bad : C.good;
   return `${label} ${theme.fg(color, item.pointsText)}`;
 }
-function buttonBox2(key, label, focused, boxW, theme, accent) {
-  const inner2 = boxW - 2;
+function buttonBox2(key, label, sub, focused, inner2, theme, accent) {
   const plain = ` ${key ?? " "}  ${label}`;
   const text = focused ? theme.bold(theme.fg(accent, plain)) : plain;
-  const edge = theme.fg(focused ? accent : C.dim, "+" + "-".repeat(inner2 - 2) + "+");
+  const edge = theme.fg(focused ? accent : C.dim, "+" + "-".repeat(inner2) + "+");
   const bar2 = theme.fg(focused ? accent : C.dim, "|");
-  return [edge, `${bar2}${padClip(center(text, inner2), inner2)}${bar2}`, edge];
+  const hint = sub !== null ? theme.dim(sub) : "";
+  return [
+    edge,
+    `${bar2}${padClip(center(text, inner2), inner2)}${bar2}`,
+    `${bar2}${padClip(center(hint, inner2), inner2)}${bar2}`,
+    edge
+  ];
 }
 function renderGameOver(screen, width, height, theme, accent = C.current) {
   const color = screen.victory ? C.gold : C.bad;
@@ -54616,12 +54621,16 @@ function renderGameOver(screen, width, height, theme, accent = C.current) {
   }
   content.push(center(theme.bold(theme.fg(C.gold, `总分：${screen.totalScore}`)), width));
   content.push("");
-  const boxW = 18;
+  const boxesIn = screen.list.items;
+  const labelW = Math.max(0, ...boxesIn.map((it) => visibleWidth(` ${it.key ?? " "}  ${it.label}`)));
+  const subW = Math.max(0, ...boxesIn.map((it) => visibleWidth(it.sub ?? "")));
+  const innerW = Math.max(16, labelW + 2, subW > 0 ? subW + 2 : 0);
+  const boxW = innerW + 2;
   const btnGap = 4;
-  const boxes = screen.list.items.map((it) => buttonBox2(it.key, it.label, screen.list.focusI === it.i, boxW, theme, accent));
+  const boxes = boxesIn.map((it) => buttonBox2(it.key, it.label, it.sub, screen.list.focusI === it.i, innerW, theme, accent));
   const actionW = boxes.length * boxW + Math.max(0, boxes.length - 1) * btnGap;
   const actionLeft = Math.max(0, Math.floor((width - actionW) / 2));
-  for (let r = 0;r < 3; r++) {
+  for (let r = 0;boxes.length > 0 && r < 4; r++) {
     const line = boxes.map((b) => b[r]).join(" ".repeat(btnGap));
     content.push(" ".repeat(actionLeft) + line);
   }
@@ -65893,5 +65902,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=D13F2D14CD3DEC6564756E2164756E21
-//# sourceMappingURL=chunk-farbcbpv.js.map
+//# debugId=593910576529E9E964756E2164756E21
+//# sourceMappingURL=chunk-zx38dagd.js.map

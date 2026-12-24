@@ -5,6 +5,7 @@ import { applyUiAction } from "../../src/cli/state/uiState";
 import { renderGameOver } from "../../src/cli/render/gameOver";
 import { THEME_PLAIN } from "../../src/cli/render/theme";
 import type { Key } from "../../src/cli/term/keys";
+import { visibleWidth } from "../../src/cli/term/ansi";
 import { bundle, fxGameOverDefeat, fxGameOverScores, fxGameOverScoresPage2, type Fixture } from "./fixtures";
 
 const ch = (c: string): Key => ({ kind: "char", ch: c });
@@ -58,6 +59,8 @@ describe("game-over score settlement", () => {
     expect(first.join("\n")).toContain("主菜单");
     expect(first.join("\n")).toContain("1  再来一局");
     expect(first.join("\n")).toContain("2  主菜单");
+    expect(first.join("\n")).toContain("同样的英雄，下一个种子");
+    expect(first.join("\n")).toContain("返回主菜单");
 
     const left = second.find((l) => l.includes("平淡是真"))!;
     const last = second.find((l) => l.includes("进阶 (5)"))!;
@@ -100,6 +103,40 @@ describe("game-over score settlement", () => {
     expect(up?.kind === "ui" && up.act.type).toBe("focusSet");
     expect(mapKey(ch("n"), v)).toEqual({ kind: "ui", act: { type: "rerun" } });
     expect(mapKey(ch("m"), v)).toEqual({ kind: "ui", act: { type: "backToMenu" } });
+  });
+
+  test("the actions keep their pre-settlement descriptions and behaviour", () => {
+    const f = fxGameOverDefeat();
+    const v = viewOf(f);
+    const items = (v.screen as GameOverView).list.items;
+    expect(items.map((it) => [it.label, it.sub])).toEqual([
+      ["再来一局", "同样的英雄，下一个种子"],
+      ["主菜单", "返回主菜单"],
+    ]);
+    expect(mapKey(ch("1"), v)).toEqual({ kind: "ui", act: { type: "rerun" } });
+    expect(mapKey(ch("2"), v)).toEqual({ kind: "ui", act: { type: "backToMenu" } });
+
+    const focused = mapKey(DOWN, v);
+    if (focused?.kind !== "ui") throw new Error("expected the down key to focus an action");
+    const next = buildView(f.game, applyUiAction(f.ui, focused.act), bundle);
+    expect(next.tooltip?.lines).toEqual(["同样的英雄，下一个种子"]);
+  });
+
+  test("the action box borders align with their sides at every supported size", () => {
+    const cols = (line: string, glyph: string): number[] =>
+      [...line].flatMap((c, i) => (c === glyph ? [visibleWidth([...line].slice(0, i).join(""))] : []));
+    for (const [width, height] of [[80, 24], [100, 30], [120, 36]] as const) {
+      const lines = renderGameOver(screenOf(fxGameOverScores()), width, height, THEME_PLAIN);
+      const edges = lines.filter((l) => l.includes("+---"));
+      expect(edges).toHaveLength(2);
+      const corners = cols(edges[0]!, "+");
+      expect(corners).toHaveLength(4);
+      expect(cols(edges[1]!, "+")).toEqual(corners);
+      const label = lines.find((l) => l.includes("1  再来一局"))!;
+      const desc = lines.find((l) => l.includes("同样的英雄，下一个种子"))!;
+      expect(cols(label, "|")).toEqual(corners);
+      expect(cols(desc, "|")).toEqual(corners);
+    }
   });
 
   test("the view clamps an out-of-range page at both ends", () => {

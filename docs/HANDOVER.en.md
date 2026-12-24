@@ -23,7 +23,7 @@ still missing.
      remembered.
   4. Save export/import (web toolbar), in the same save format as the terminal
      version.
-- Version: `version` in `package.json` (currently `0.12.8`) is the only version
+- Version: `version` in `package.json` (currently `0.12.9`) is the only version
   number; the title screen and README print it. Chinese localization and the
   browser build are player-visible changes, so bump according to section 9 of
   `AGENTS.md`.
@@ -199,9 +199,10 @@ bun run fuzz               # run after engine changes
   interval shorter than a second.
 - The settlement screen `src/cli/render/gameOver.ts` shows the title, play time,
   earned bonuses in two columns (12 items per page; a short final row stays on
-  the left), a centred total, and the fixed bottom actions "play again" and
-  "main menu". With multiple pages, `n/b` or the arrow keys page through the
-  scores, while `Tab`, `1/2` and `Enter` always operate the two actions.
+  the left), a centred total, and two equal-sized action boxes fixed at the
+  bottom: "play again" explains "same hero, next seed", and "main menu" explains
+  "return to the main menu". With multiple pages, `n/b` or the arrow keys page
+  through the scores, while `Tab`, `1/2` and `Enter` always operate the actions.
 
 ## 6. Wiring the 14 Relics (Complete)
 

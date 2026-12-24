@@ -21,17 +21,23 @@ function scoreCell(item: ScoreItem, colW: number, theme: Theme): string {
 function buttonBox(
   key: string | null,
   label: string,
+  sub: string | null,
   focused: boolean,
-  boxW: number,
+  inner: number,
   theme: Theme,
   accent: string,
 ): string[] {
-  const inner = boxW - 2;
   const plain = ` ${key ?? " "}  ${label}`;
   const text = focused ? theme.bold(theme.fg(accent, plain)) : plain;
-  const edge = theme.fg(focused ? accent : C.dim, "+" + "-".repeat(inner - 2) + "+");
+  const edge = theme.fg(focused ? accent : C.dim, "+" + "-".repeat(inner) + "+");
   const bar = theme.fg(focused ? accent : C.dim, "|");
-  return [edge, `${bar}${padClip(center(text, inner), inner)}${bar}`, edge];
+  const hint = sub !== null ? theme.dim(sub) : "";
+  return [
+    edge,
+    `${bar}${padClip(center(text, inner), inner)}${bar}`,
+    `${bar}${padClip(center(hint, inner), inner)}${bar}`,
+    edge,
+  ];
 }
 
 export function renderGameOver(
@@ -92,14 +98,19 @@ export function renderGameOver(
   content.push("");
 
   // The actions stay at the foot of the block, outside the paged score table.
-  const boxW = 18;
+  // Both boxes share one inner width so the two descriptions line up too.
+  const boxesIn = screen.list.items;
+  const labelW = Math.max(0, ...boxesIn.map((it) => visibleWidth(` ${it.key ?? " "}  ${it.label}`)));
+  const subW = Math.max(0, ...boxesIn.map((it) => visibleWidth(it.sub ?? "")));
+  const innerW = Math.max(16, labelW + 2, (subW > 0 ? subW + 2 : 0));
+  const boxW = innerW + 2;
   const btnGap = 4;
-  const boxes = screen.list.items.map((it) =>
-    buttonBox(it.key, it.label, screen.list.focusI === it.i, boxW, theme, accent),
+  const boxes = boxesIn.map((it) =>
+    buttonBox(it.key, it.label, it.sub, screen.list.focusI === it.i, innerW, theme, accent),
   );
   const actionW = boxes.length * boxW + Math.max(0, boxes.length - 1) * btnGap;
   const actionLeft = Math.max(0, Math.floor((width - actionW) / 2));
-  for (let r = 0; r < 3; r++) {
+  for (let r = 0; boxes.length > 0 && r < 4; r++) {
     const line = boxes.map((b) => b[r]!).join(" ".repeat(btnGap));
     content.push(" ".repeat(actionLeft) + line);
   }

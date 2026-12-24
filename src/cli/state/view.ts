@@ -1463,8 +1463,8 @@ function buildGameOver(g: GameState, room: Extract<RoomState, { kind: "gameOver"
   const scorePage = Math.max(0, Math.min(page, scorePages - 1));
   const elapsed = formatPlayTime(g.run.score?.playTimeMs ?? 0);
   const items: RawItem[] = [
-    { label: "再来一局", action: uiAct({ type: "rerun" }) },
-    { label: "主菜单", action: uiAct({ type: "backToMenu" }) },
+    { label: "再来一局", sub: "同样的英雄，下一个种子", action: uiAct({ type: "rerun" }) },
+    { label: "主菜单", sub: "返回主菜单", action: uiAct({ type: "backToMenu" }) },
   ];
   return {
     kind: "gameOver",
