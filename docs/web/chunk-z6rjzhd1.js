@@ -44470,7 +44470,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.6",
+  version: "0.12.7",
   private: true,
   type: "module",
   scripts: {
@@ -45688,7 +45688,11 @@ function compendiumEntries(categoryId, bundle) {
 
 // src/cli/render/matchKeep.ts
 var BOARD_ROWS = 12;
+var BOARD_BORDER_W = 42;
+var BOARD_INNER_W = BOARD_BORDER_W - 4;
 var PROMPT_W = 22;
+var MIN_CARD_H = 5;
+var MAX_CARD_H = 7;
 function slotLine(prefix, key, label, focused, enabled, theme, accent) {
   const keyPart = `[${key ?? "."}]`;
   if (focused) {
@@ -45700,25 +45704,49 @@ function slotLine(prefix, key, label, focused, enabled, theme, accent) {
     return prefix + theme.dim(`  ${keyPart} ${label}`);
   return prefix + `  ${theme.bold(theme.fg(C.text, keyPart))} ${label}`;
 }
+function introLines(screen, textW, joinLastTwo) {
+  const lines = [];
+  for (const para of screen.intro) {
+    if (para.length === 0) {
+      lines.push("");
+      continue;
+    }
+    for (const line of wrapPlain(para, Math.max(1, textW - 2)))
+      lines.push(line);
+  }
+  if (joinLastTwo && lines.length >= 2) {
+    const prev = lines[lines.length - 2];
+    const last = lines[lines.length - 1];
+    if (prev.length > 0 && last.length > 0 && visibleWidth(`${prev}  ${last}`) <= Math.max(1, textW - 2)) {
+      lines.splice(lines.length - 2, 2, `${prev}  ${last}`);
+    }
+  }
+  return lines.map((line) => line.length === 0 ? "" : `  ${line}`);
+}
+function layoutFor(screen, textW, height, joinLastTwo) {
+  const intro = introLines(screen, textW, joinLastTwo);
+  const boardBlock = BOARD_ROWS + 2;
+  const withPromptGap = height - intro.length - boardBlock - 1;
+  const promptGap = withPromptGap >= MIN_CARD_H ? 1 : 0;
+  const cardH = clamp(promptGap ? withPromptGap : height - intro.length - boardBlock, 3, MAX_CARD_H);
+  let spare = height - (intro.length + boardBlock + promptGap + cardH);
+  const topPad = Math.min(2, Math.max(0, spare));
+  spare -= topPad;
+  const introGap = spare >= 1 ? 1 : 0;
+  return { intro, cardH, topPad, introGap, promptGap };
+}
 function renderMatchKeep(screen, width, height, theme, accent = C.current) {
   const mk = screen.matchKeep;
   const textW = Math.max(1, Math.min(width - 4, 76));
   const leftPad = Math.max(0, Math.floor((width - textW) / 2));
   const left = " ".repeat(leftPad);
-  const intro = [];
-  for (const para of screen.intro) {
-    if (para.length === 0) {
-      intro.push("");
-      continue;
-    }
-    for (const line of wrapPlain(para, Math.max(1, textW - 2)))
-      intro.push(`  ${line}`);
+  let layout = layoutFor(screen, textW, height, false);
+  if (layout.cardH < MIN_CARD_H) {
+    const compact = layoutFor(screen, textW, height, true);
+    if (compact.cardH > layout.cardH)
+      layout = compact;
   }
-  const cardH = clamp(height - intro.length - BOARD_ROWS - 1, 3, 7);
-  let spare = height - (intro.length + BOARD_ROWS + 1 + cardH);
-  const topPad = Math.min(2, Math.max(0, spare));
-  spare -= topPad;
-  const introGap = spare >= 1 ? 1 : 0;
+  const { intro, cardH, topPad, introGap, promptGap } = layout;
   const out = [];
   for (let i = 0;i < topPad; i++)
     out.push("");
@@ -45727,12 +45755,18 @@ function renderMatchKeep(screen, width, height, theme, accent = C.current) {
   if (introGap)
     out.push("");
   const promptI = mk.promptI;
+  const boardLeft = left + " ".repeat(Math.max(0, Math.floor((textW - BOARD_BORDER_W) / 2)));
+  const border = "+" + "-".repeat(BOARD_BORDER_W - 2) + "+";
+  out.push(boardLeft + border);
   for (const it of screen.list.items) {
     if (it.i >= promptI)
       continue;
-    out.push(slotLine(left, it.key, it.label, screen.list.focusI === it.i, it.enabled, theme, accent));
+    const row = slotLine("", it.key, it.label, screen.list.focusI === it.i, it.enabled, theme, accent);
+    out.push(boardLeft + "| " + padClip(row, BOARD_INNER_W) + " |");
   }
-  out.push("");
+  out.push(boardLeft + border);
+  if (promptGap)
+    out.push("");
   const promptLeft = " ".repeat(leftPad + Math.max(0, Math.floor((textW - PROMPT_W) / 2)));
   if (mk.phase === "claim" && mk.reward) {
     const r = mk.reward;
@@ -65409,5 +65443,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=2F36358FC9B4C46464756E2164756E21
-//# sourceMappingURL=chunk-8fmjsbge.js.map
+//# debugId=5C12B861F664A26064756E2164756E21
+//# sourceMappingURL=chunk-z6rjzhd1.js.map

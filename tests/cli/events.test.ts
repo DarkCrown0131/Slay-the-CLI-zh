@@ -1,6 +1,6 @@
-// Match and Keep: twelve fixed rows under the event title, numeric keys that
-// follow the cursor's half of the board, and a focused card or Continue prompt
-// that locks the board until it is confirmed.
+// Match and Keep: twelve fixed rows inside an outer frame under the event
+// title, numeric keys that follow the cursor's half of the board, and a
+// focused card or Continue prompt that locks the board until it is confirmed.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -69,6 +69,21 @@ function plainFrames(s: GameState, ui = runUi()): Record<string, string> {
   return out;
 }
 
+function expectFramedBoard(text: string): void {
+  const lines = text.split("\n");
+  const top = lines.findIndex((line) => /^ *\+-{40}\+ *$/.test(line));
+  expect(top).toBeGreaterThan(0);
+  const margin = lines[top]!.indexOf("+");
+  const trailing = " |" + " ".repeat(visibleWidth(lines[top]!) - margin - 42);
+  for (let i = 1; i <= 12; i++) {
+    const row = lines[top + i]!;
+    expect(row.startsWith(" ".repeat(margin) + "| ")).toBe(true);
+    expect(row.endsWith(trailing)).toBe(true);
+    expect(visibleWidth(row.slice(margin, row.lastIndexOf("|") + 1))).toBe(42);
+  }
+  expect(lines[top + 13]).toBe(lines[top]);
+}
+
 const ch = (c: string): Key => ({ kind: "char", ch: c });
 const RIGHT: Key = { kind: "right" };
 const ENTER: Key = { kind: "enter" };
@@ -104,6 +119,47 @@ describe("Match and Keep screen", () => {
       expect(text).not.toContain("翻页");
       for (let i = 0; i < 12; i++) expect(text).toContain(`第 ${i + 1} 张牌`);
     }
+  });
+
+  test("all twelve rows sit inside one fixed-width outer frame at every height and phase", () => {
+    let s = matchEvent();
+    const d = matchData(s);
+    const sizes = [[80, 24], [100, 30], [120, 36], [132, 45]] as const;
+    const check = (state: GameState) => {
+      for (const [cols, rows] of sizes) {
+        const plain = renderFrame(buildView(state, runUi(), bundle), { cols, rows }, THEME_PLAIN).map(
+          stripAnsi,
+        );
+        expect(plain).toHaveLength(rows);
+        expect(plain.every((line) => visibleWidth(line) === cols)).toBe(true);
+        expectFramedBoard(plain.join("\n"));
+      }
+    };
+    check(s);
+
+    const pair = d.board.map((pool, i) => (pool === 5 ? i : -1)).filter((i) => i !== -1);
+    const [a, b] = pair as [number, number];
+    s = advance(s, { cmd: "eventOption", i: a }, bundle);
+    check(s);
+    s = advance(s, { cmd: "eventOption", i: b }, bundle);
+    expect(matchScreen(s).matchKeep?.phase).toBe("claim");
+    check(s);
+
+    const small = renderFrame(buildView(s, runUi(), bundle), { cols: 80, rows: 24 }, THEME_PLAIN)
+      .map(stripAnsi)
+      .join("\n");
+    expect(small).toContain("已配对 0 对。  你还有 4 次机会");
+    expect(small).toContain("造成 8 点伤害。");
+    expect(small).toContain("给予 2 层易伤。");
+
+    s = advance(s, { cmd: "eventOption", i: 12 }, bundle);
+    check(s);
+    const first = d.board.indexOf(0);
+    const second = d.board.indexOf(1);
+    s = advance(s, { cmd: "eventOption", i: first }, bundle);
+    s = advance(s, { cmd: "eventOption", i: second }, bundle);
+    expect(matchScreen(s).matchKeep?.phase).toBe("continue");
+    check(s);
   });
 
   test("the last two rows use 1 and 2 when they own the cursor, and dots otherwise", () => {

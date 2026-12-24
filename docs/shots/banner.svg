@@ -13,5 +13,5 @@
 <text x="14" y="61" textLength="639" lengthAdjust="spacingAndGlyphs" fill="url(#spire)" font-weight="bold" xml:space="preserve"> ###  #     #####   #           #   ##### ####        #     #       #  </text>
 <text x="14" y="79" textLength="639" lengthAdjust="spacingAndGlyphs" fill="url(#spire)" font-weight="bold" xml:space="preserve">    # #     #   #   #           #   #   # #           #     #       #  </text>
 <text x="14" y="97" textLength="639" lengthAdjust="spacingAndGlyphs" fill="url(#spire)" font-weight="bold" xml:space="preserve">####  ##### #   #   #           #   #   # #####        #### ##### #####</text>
-<text x="333.5" y="133" text-anchor="middle"><tspan fill="#ffd75e" font-size="18" font-weight="bold">中文版</tspan><tspan dx="12" fill="#6f7a92">v0.12.6</tspan></text>
+<text x="333.5" y="133" text-anchor="middle"><tspan fill="#ffd75e" font-size="18" font-weight="bold">中文版</tspan><tspan dx="12" fill="#6f7a92">v0.12.7</tspan></text>
 </svg>
