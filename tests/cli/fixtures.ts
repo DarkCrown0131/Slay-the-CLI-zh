@@ -8,6 +8,8 @@ import { buildBaseContentBundle } from "../../src/content";
 import type { ContentBundle } from "../../src/engine/content/defs";
 import { cardTargetsEnemy } from "../../src/engine/content/defs";
 import type { ActMap, MapNode } from "../../src/engine/run/runState";
+import type { CardId, RelicId } from "../../src/engine/core/ids";
+import { addGoldGained, addPlayTime, ensureScore } from "../../src/engine/run/scoring";
 import { legalCommands } from "../fuzz/helpers";
 import { legalMapPicks, buildEventView } from "../../src/cli/text/runlogic";
 import { formatEvent } from "../../src/cli/text/logfmt";
@@ -505,6 +507,47 @@ export function fxGameOverVictory(): Fixture {
   return { game: g, ui: f.ui };
 }
 
+/** Synthetic: a victory carrying enough earned score rows for two pages. */
+export function fxGameOverScores(): Fixture {
+  const f = fxGameOverVictory();
+  const g = structuredClone(f.game!);
+  const s = ensureScore(g.run);
+  g.run.floor = 50;
+  g.run.act = 3;
+  g.run.ascension = 5;
+  g.run.maxHp = s.startingMaxHp + 30;
+  s.monsterWins = 3;
+  s.elites1Slain = 1;
+  s.elites2Slain = 2;
+  s.elites3Slain = 1;
+  s.bossesSlain = 3;
+  s.championsKilled = 1;
+  s.perfectBosses = 1;
+  s.overkill = true;
+  s.combo = true;
+  s.mysteryRooms = 15;
+  const template = g.run.deck[0] ?? { defId: "STRIKE_RED" as CardId, upgrades: 0, misc: 0, bottled: false };
+  const card = (defId: string) => ({ ...template, defId: defId as CardId, upgrades: 0 });
+  g.run.deck = [
+    ...Array.from({ length: 4 }, () => card("POMMEL_STRIKE")),
+    ...Array.from({ length: 41 }, () => card("DEFEND_RED")),
+    ...["DOUBT", "REGRET", "SHAME", "PAIN", "PARASITE"].map(card),
+  ];
+  g.run.relics = [
+    { defId: "SPIRIT_POOP" as RelicId, counter: 0 },
+    ...Array.from({ length: 24 }, () => ({ defId: "BURNING_BLOOD" as RelicId, counter: 0 })),
+  ];
+  addGoldGained(g.run, 3000);
+  addPlayTime(g.run, 44 * 60 * 1000 + 59 * 1000);
+  return { game: g, ui: f.ui };
+}
+
+/** The second page of the same settlement: nine rows, ending in a lone left row. */
+export function fxGameOverScoresPage2(): Fixture {
+  const f = fxGameOverScores();
+  return { game: f.game, ui: { ...f.ui, page: 1 } };
+}
+
 /** Synthetic act-4 column, mirroring runFlow's act4ActMap exactly. */
 export function fxMapAct4(): Fixture {
   const f = fxMapAct1();
@@ -653,4 +696,6 @@ export const FIXTURES: Record<string, () => Fixture> = {
   "shop-tooltip": fxShopTooltip,
   "gameover-defeat": fxGameOverDefeat,
   "gameover-victory": fxGameOverVictory,
+  "gameover-scores": fxGameOverScores,
+  "gameover-scores-page2": fxGameOverScoresPage2,
 };

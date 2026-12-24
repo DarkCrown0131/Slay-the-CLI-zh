@@ -23,6 +23,7 @@ import { fireHook, vetoHook } from "./core/hooks";
 import { PLAYER } from "./core/ids";
 import { initRunState, handleRunCommand, handleCombatVictory, handleCombatEscape, runDeckChoiceResume, restTokeResume } from "./run/runFlow";
 import { hasRelic } from "./run/rewards";
+import { initialScoreState } from "./run/scoring";
 
 export interface GameEvent {
   event: string;
@@ -213,6 +214,7 @@ export function createCombatGame(opts: {
       seenEvents: [],
       turnsThisRun: 0,
     },
+    score: initialScoreState(opts.maxHp ?? character.maxHp),
   };
 
   const combat = buildCombatState(

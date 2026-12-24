@@ -23,7 +23,7 @@ still missing.
      remembered.
   4. Save export/import (web toolbar), in the same save format as the terminal
      version.
-- Version: `version` in `package.json` (currently `0.12.7`) is the only version
+- Version: `version` in `package.json` (currently `0.12.8`) is the only version
   number; the title screen and README print it. Chinese localization and the
   browser build are player-visible changes, so bump according to section 9 of
   `AGENTS.md`.
@@ -181,6 +181,27 @@ bun run fuzz               # run after engine changes
 - This fork has already relaxed the upstream "ASCII only" hard constraint: the
   UI may contain Chinese, but every line's display width must still strictly
   equal the terminal column count (Chinese counts as two cells).
+
+### Settlement, Official Scoring and Play Time
+
+- Scoring lives in `src/engine/run/scoring.ts` as a read-only calculation. It
+  lists every award the original game can actually grant: base progress, relic
+  and deck conditions, max HP, gold, room counters, the Ascension multiplier and
+  the Heartbreaker bonus. The four bonuses the original never grants,
+  Alchemist, Cheater, Minimalist and On My Own Terms, are not shown. The rules
+  follow decompiled sources such as `GameOverScreen.calcScore/checkScoreBonus`;
+  counters live in `run.score` (`RunScoreState`), are saved with the run, and
+  fall back to zero for older saves without that field.
+- The clock counts only time in an active run: menus and time after quitting do
+  not count. The header and settlement screen show `hh:mm:ss`, and the value is
+  saved every second. `src/cli/app.ts` uses an injectable `Clock`;
+  `tests/cli/playTime.test.ts` exercises pausing, resuming and saving a final
+  interval shorter than a second.
+- The settlement screen `src/cli/render/gameOver.ts` shows the title, play time,
+  earned bonuses in two columns (12 items per page; a short final row stays on
+  the left), a centred total, and the fixed bottom actions "play again" and
+  "main menu". With multiple pages, `n/b` or the arrow keys page through the
+  scores, while `Tab`, `1/2` and `Enter` always operate the two actions.
 
 ## 6. Wiring the 14 Relics (Complete)
 

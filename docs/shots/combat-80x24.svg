@@ -24,25 +24,30 @@
 <text x="266" y="55" fill="#c9d0e0">幕</text>
 <text x="284" y="55" fill="#c9d0e0">1</text>
 <text x="302" y="55" fill="#c9d0e0">|</text>
-<text x="320" y="55" fill="#c9d0e0">药</text>
-<text x="338" y="55" fill="#c9d0e0">水</text>
-<text x="365" y="55" fill="#6fce87">火</text>
-<text x="383" y="55" fill="#6fce87">不</text>
-<text x="401" y="55" fill="#6fce87">格</text>
-<text x="428" y="55" fill="#c9d0e0">|</text>
-<text x="446" y="55" fill="#c9d0e0">牌</text>
-<text x="464" y="55" fill="#c9d0e0">组</text>
-<text x="491" y="55" fill="#c9d0e0">1</text>
-<text x="500" y="55" fill="#c9d0e0">0</text>
-<text x="518" y="55" fill="#c9d0e0">|</text>
-<text x="536" y="55" fill="#c9d0e0">遗</text>
-<text x="554" y="55" fill="#c9d0e0">物</text>
-<text x="581" y="55" fill="#c9d0e0">1</text>
-<text x="599" y="55" fill="#c9d0e0">|</text>
-<text x="617" y="55" fill="#c25454">铁</text>
-<text x="635" y="55" fill="#c25454">甲</text>
-<text x="653" y="55" fill="#c25454">战</text>
-<text x="671" y="55" fill="#c25454">士</text>
+<text x="320" y="55" fill="#c9d0e0" opacity="0.55">用</text>
+<text x="338" y="55" fill="#c9d0e0" opacity="0.55">时</text>
+<text x="365" y="55" fill="#c9d0e0" opacity="0.55">0</text>
+<text x="374" y="55" fill="#c9d0e0" opacity="0.55">0</text>
+<text x="383" y="55" fill="#c9d0e0" opacity="0.55">:</text>
+<text x="392" y="55" fill="#c9d0e0" opacity="0.55">0</text>
+<text x="401" y="55" fill="#c9d0e0" opacity="0.55">0</text>
+<text x="410" y="55" fill="#c9d0e0" opacity="0.55">:</text>
+<text x="419" y="55" fill="#c9d0e0" opacity="0.55">0</text>
+<text x="428" y="55" fill="#c9d0e0" opacity="0.55">0</text>
+<text x="446" y="55" fill="#c9d0e0">|</text>
+<text x="464" y="55" fill="#c9d0e0">牌</text>
+<text x="482" y="55" fill="#c9d0e0">组</text>
+<text x="509" y="55" fill="#c9d0e0">1</text>
+<text x="518" y="55" fill="#c9d0e0">0</text>
+<text x="536" y="55" fill="#c9d0e0">|</text>
+<text x="554" y="55" fill="#c9d0e0">遗</text>
+<text x="572" y="55" fill="#c9d0e0">物</text>
+<text x="599" y="55" fill="#c9d0e0">1</text>
+<text x="617" y="55" fill="#c9d0e0">|</text>
+<text x="635" y="55" fill="#c25454">铁</text>
+<text x="653" y="55" fill="#c25454">甲</text>
+<text x="671" y="55" fill="#c25454">战</text>
+<text x="689" y="55" fill="#c25454">士</text>
 <text x="14" y="73" fill="#c9d0e0" opacity="0.55">-</text>
 <text x="23" y="73" fill="#c9d0e0" opacity="0.55">-</text>
 <text x="41" y="73" fill="#c9d0e0" opacity="0.55">战</text>

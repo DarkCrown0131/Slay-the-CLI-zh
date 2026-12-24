@@ -681,6 +681,202 @@ function stanceAtEndOfTurn(ctx) {
     changeStance(ctx, "NEUTRAL");
 }
 
+// src/engine/run/scoring.ts
+function initialScoreState(startingMaxHp) {
+  return {
+    startingMaxHp,
+    goldGained: 0,
+    monsterWins: 0,
+    elites1Slain: 0,
+    elites2Slain: 0,
+    elites3Slain: 0,
+    championsKilled: 0,
+    bossesSlain: 0,
+    perfectBosses: 0,
+    overkill: false,
+    combo: false,
+    mysteryRooms: 0,
+    playTimeMs: 0
+  };
+}
+function ensureScore(run) {
+  if (!run.score)
+    run.score = initialScoreState(run.maxHp);
+  return run.score;
+}
+function addGoldGained(run, amount) {
+  const n = Math.floor(amount);
+  if (n > 0)
+    ensureScore(run).goldGained += n;
+}
+function addPlayTime(run, ms) {
+  const n = Math.floor(ms);
+  if (n > 0)
+    ensureScore(run).playTimeMs += n;
+}
+function ascensionBonus(base, ascension) {
+  const scaled = Math.fround(Math.fround(base * Math.fround(0.05)) * ascension);
+  return Math.floor(scaled + 0.5);
+}
+function scoreRun(run, bundle) {
+  const s = run.score ?? initialScoreState(run.maxHp);
+  const rows = [];
+  const add = (id, points, count) => {
+    rows.push(count === undefined ? { id, points } : { id, points, count });
+  };
+  const floorPoints = run.floor * 5;
+  add("floors", floorPoints, run.floor);
+  add("enemies", s.monsterWins * 2, s.monsterWins);
+  add("elite1", s.elites1Slain * 10, s.elites1Slain);
+  if (run.act >= 2)
+    add("elite2", s.elites2Slain * 20, s.elites2Slain);
+  if (run.act >= 3)
+    add("elite3", s.elites3Slain * 30, s.elites3Slain);
+  let bossPoints = 0;
+  for (let i = 0;i < s.bossesSlain; i++)
+    bossPoints += 50 * (i + 1);
+  add("bosses", bossPoints, s.bossesSlain);
+  let tmp = floorPoints + s.monsterWins * 2 + s.elites1Slain * 10 + s.elites2Slain * 20 + s.elites3Slain * 30 + bossPoints;
+  if (s.championsKilled > 0) {
+    const points = s.championsKilled * 25;
+    tmp += points;
+    add("champion", points, s.championsKilled);
+  }
+  if (s.perfectBosses >= 3) {
+    tmp += 200;
+    add("beyondPerfect", 200);
+  } else if (s.perfectBosses > 0) {
+    const points = s.perfectBosses * 50;
+    tmp += points;
+    add("perfect", points, s.perfectBosses);
+  }
+  if (s.overkill) {
+    tmp += 25;
+    add("overkill", 25);
+  }
+  if (s.combo) {
+    tmp += 25;
+    add("combo", 25);
+  }
+  let ascensionPoints = 0;
+  if (run.ascension > 0) {
+    ascensionPoints = ascensionBonus(tmp, run.ascension);
+    tmp += ascensionPoints;
+    add("ascension", ascensionPoints, run.ascension);
+  }
+  let bonusPoints = 0;
+  if (run.relics.some((r) => r.defId === "SPIRIT_POOP")) {
+    bonusPoints -= 1;
+    add("poopy", -1);
+  }
+  const victory = run.room?.kind === "gameOver" && run.room.victory;
+  if (victory) {
+    if (s.playTimeMs <= 45 * 60 * 1000) {
+      bonusPoints += 50;
+      add("lightSpeed", 50);
+    } else if (s.playTimeMs <= 60 * 60 * 1000) {
+      bonusPoints += 25;
+      add("speedster", 25);
+    }
+  }
+  const nonBasic = run.deck.map((mc) => bundle.cards.get(mc.defId)).filter((d) => d !== undefined && d.rarity !== "basic");
+  if (victory) {
+    const ids = nonBasic.map((d) => d.id);
+    if (new Set(ids).size === ids.length) {
+      bonusPoints += 100;
+      add("highlander", 100);
+    }
+  }
+  if (run.relics.length >= 25) {
+    bonusPoints += 50;
+    add("shiny", 50);
+  }
+  if (s.goldGained >= 3000) {
+    bonusPoints += 75;
+    add("iLikeGold", 75, s.goldGained);
+  } else if (s.goldGained >= 2000) {
+    bonusPoints += 50;
+    add("rainingMoney", 50, s.goldGained);
+  } else if (s.goldGained >= 1000) {
+    bonusPoints += 25;
+    add("moneyMoney", 25, s.goldGained);
+  }
+  if (s.mysteryRooms >= 15) {
+    bonusPoints += 25;
+    add("mysteryMachine", 25, s.mysteryRooms);
+  }
+  const copies = new Map;
+  for (const d of nonBasic)
+    copies.set(d.id, (copies.get(d.id) ?? 0) + 1);
+  const sets = [...copies.values()].filter((n) => n >= 4).length;
+  if (sets > 0) {
+    const points = sets * 25;
+    bonusPoints += points;
+    add("collector", points, sets);
+  }
+  if (victory && !run.deck.some((mc) => bundle.cards.get(mc.defId)?.rarity === "rare")) {
+    bonusPoints += 50;
+    add("pauper", 50);
+  }
+  if (run.deck.length >= 50) {
+    bonusPoints += 50;
+    add("encyclopedian", 50);
+  } else if (run.deck.length >= 35) {
+    bonusPoints += 25;
+    add("librarian", 25);
+  }
+  const hpGain = run.maxHp - s.startingMaxHp;
+  if (hpGain >= 30) {
+    bonusPoints += 50;
+    add("stuffed", 50);
+  } else if (hpGain >= 15) {
+    bonusPoints += 25;
+    add("wellFed", 25);
+  }
+  const curseCount = run.deck.reduce((n, mc) => n + (bundle.cards.get(mc.defId)?.type === "curse" ? 1 : 0), 0);
+  if (curseCount >= 5) {
+    bonusPoints += 100;
+    add("curses", 100);
+  }
+  if (victory && run.act >= 4) {
+    bonusPoints += 250;
+    add("heartbreaker", 250);
+  }
+  const displayOrder = [
+    "floors",
+    "enemies",
+    "elite1",
+    "elite2",
+    "elite3",
+    "bosses",
+    "poopy",
+    "speedster",
+    "lightSpeed",
+    "highlander",
+    "shiny",
+    "iLikeGold",
+    "rainingMoney",
+    "moneyMoney",
+    "mysteryMachine",
+    "collector",
+    "pauper",
+    "librarian",
+    "encyclopedian",
+    "stuffed",
+    "wellFed",
+    "curses",
+    "champion",
+    "beyondPerfect",
+    "perfect",
+    "overkill",
+    "combo",
+    "ascension",
+    "heartbreaker"
+  ];
+  rows.sort((a, b) => displayOrder.indexOf(a.id) - displayOrder.indexOf(b.id));
+  return { rows, totalScore: tmp + bonusPoints };
+}
+
 // src/engine/combat/interpreter.ts
 var ITERATION_CAP = 20000;
 function runQueue(ctx) {
@@ -881,6 +1077,8 @@ function applyDamage(ctx, target, info) {
     d = foldHookScoped(ctx, target, "powers", "onAttackedToChangeDamage", d, info);
     d = Math.max(0, Math.floor(foldHookScoped(ctx, target, "powers", "onLoseHp", d)));
     if (d > 0) {
+      if (d >= 99)
+        ensureScore(ctx.run).overkill = true;
       m.hp = Math.max(0, m.hp - d);
       fireHook(ctx, target, "wasHPLost", info, d);
     }
@@ -902,6 +1100,9 @@ function applyDamage(ctx, target, info) {
   if (d > 0) {
     ctx.run.hp = Math.max(0, ctx.run.hp - d);
     ctx.combat.combatFlags.hpLostThisCombat += d;
+    ctx.combat.combatFlags.damageTakenThisCombat += d;
+    if (info.type === "hpLoss")
+      ctx.combat.combatFlags.hpLossThisCombat += d;
     fireHook(ctx, PLAYER, "wasHPLost", info, d);
     checkBloodied(ctx);
   }
@@ -930,6 +1131,8 @@ function applyHpLoss(ctx, target, amount) {
     return;
   ctx.run.hp = Math.max(0, ctx.run.hp - d);
   ctx.combat.combatFlags.hpLostThisCombat += d;
+  ctx.combat.combatFlags.damageTakenThisCombat += d;
+  ctx.combat.combatFlags.hpLossThisCombat += d;
   fireHook(ctx, PLAYER, "wasHPLost", { type: "hpLoss", source: null, amount: d }, d);
   checkBloodied(ctx);
   if (ctx.run.hp <= 0)
@@ -1155,6 +1358,8 @@ function resolveCardPlay(ctx, item) {
   item.exhaustOnUse ||= cardHasKeyword(c, def, "exhaust");
   combat.turnFlags.cardsPlayedThisTurn++;
   combat.combatFlags.cardsPlayedThisCombat++;
+  if (combat.turnFlags.cardsPlayedThisTurn >= 20)
+    ensureScore(ctx.run).combo = true;
   if (def.type === "attack") {
     combat.turnFlags.attacksPlayedThisTurn++;
     combat.combatFlags.attacksPlayedThisCombat++;
@@ -1535,6 +1740,8 @@ function buildCombatState(run, bundle, encounterId, monsterIds, energyPerTurn, o
       powersPlayedThisCombat: 0,
       turnsTaken: 0,
       hpLostThisCombat: 0,
+      damageTakenThisCombat: 0,
+      hpLossThisCombat: 0,
       encounterId
     }
   };
@@ -2873,9 +3080,11 @@ function applyNeowBonus(ctx, bonus) {
       return null;
     case "HUNDRED_GOLD":
       run.gold += NEOW_BONUS_VALUES.HUNDRED_GOLD;
+      addGoldGained(run, NEOW_BONUS_VALUES.HUNDRED_GOLD);
       return null;
     case "TWO_FIFTY_GOLD":
       run.gold += NEOW_BONUS_VALUES.TWO_FIFTY_GOLD;
+      addGoldGained(run, NEOW_BONUS_VALUES.TWO_FIFTY_GOLD);
       return null;
     case "THREE_ENEMY_KILL":
       run.relics.push({ defId: "NEOWS_LAMENT", counter: NEOW_BONUS_VALUES.THREE_ENEMY_KILL });
@@ -3135,7 +3344,8 @@ function initRunState(opts, registry) {
       tinyChestCounter: 0,
       seenEvents: [],
       turnsThisRun: 0
-    }
+    },
+    score: initialScoreState(maxHp)
   };
   initActEventPools(run, bundle, 1);
   run.map = generateActMapFor(run, registry, gen.bossOrder[0]);
@@ -3276,6 +3486,30 @@ function handleCombatVictory(state, ctx, registry) {
     handleEventCombatVictory(state, ctx);
     return;
   }
+  const combat = state.combat;
+  if (combat) {
+    const score = ensureScore(run);
+    const flags = combat.combatFlags;
+    if (room.roomKind === "monster") {
+      if (!combat.monsters.some((m) => m.isEscaped))
+        score.monsterWins++;
+    } else {
+      if (room.roomKind === "elite") {
+        if (run.act === 1)
+          score.elites1Slain++;
+        else if (run.act === 2)
+          score.elites2Slain++;
+        else if (run.act === 3)
+          score.elites3Slain++;
+        if ((flags.damageTakenThisCombat ?? 0) - (flags.hpLossThisCombat ?? 0) <= 0)
+          score.championsKilled++;
+      } else if (room.roomKind === "boss") {
+        score.bossesSlain++;
+        if ((flags.damageTakenThisCombat ?? 0) - (flags.hpLossThisCombat ?? 0) <= 0)
+          score.perfectBosses++;
+      }
+    }
+  }
   state.combat = null;
   ctx.combat = null;
   run.history.combatsThisAct++;
@@ -3376,7 +3610,11 @@ function addCardToDeck(ctx, defId, upgraded) {
   ctx.emit("deckCardObtained", { defId, upgrades: up ? 1 : 0 });
 }
 function gainGold(ctx, amount) {
-  ctx.run.gold += Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  const n = Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  if (n > 0) {
+    ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 function closeMawBank(run) {
   const maw = run.relics.find((r) => r.defId === "MAW_BANK");
@@ -3592,6 +3830,8 @@ function handleRunCommand(state, ctx, registry, cmd) {
       run.floor += cmd.y === MAP_HEIGHT ? 1 : cmd.y - fromY;
       registry.reseedFloorStreams(run.floor);
       const resolved = targetKind === "unknown" ? resolveUnknownRoom(ctx) : targetKind;
+      if (targetKind === "unknown")
+        ensureScore(run).mysteryRooms++;
       enterResolvedRoom(state, ctx, resolved, burning);
       break;
     }
@@ -6494,8 +6734,10 @@ function addClassCardsToDrawCostZero(ctx, n, type) {
 }
 function gainGoldFolded(ctx, amount) {
   const n = Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount));
-  if (n > 0)
+  if (n > 0) {
     ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 function canUpgradeInCombat2(ctx, c) {
   const def = ctx.bundle.cards.get(c.defId);
@@ -17934,8 +18176,10 @@ function healPlayer(ctx, amount) {
 }
 function gainGold2(ctx, amount) {
   const n = Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount));
-  if (n > 0)
+  if (n > 0) {
     ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 function charColor(character) {
   switch (character) {
@@ -18633,7 +18877,11 @@ function loseMaxHp(ctx, amount) {
   ctx.run.hp = Math.min(ctx.run.hp, ctx.run.maxHp);
 }
 function gainGold3(ctx, amount) {
-  ctx.run.gold += Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  const n = Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  if (n > 0) {
+    ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 function loseGold(ctx, amount) {
   ctx.run.gold = Math.max(0, ctx.run.gold - amount);
@@ -44470,7 +44718,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.7",
+  version: "0.12.8",
   private: true,
   type: "module",
   scripts: {
@@ -46112,404 +46360,6 @@ function renderTreasure(screen, width, height, theme, accent = C.current) {
   const leftPad = Math.max(0, Math.floor((width - rowWidth(k, bW, 2)) / 2));
   out.push(...joinBlocks(blocks, blocks.map(() => bW), 2, leftPad));
   return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/gameOver.ts
-function renderGameOver(screen, width, height, theme, accent = C.current) {
-  const color = screen.victory ? C.gold : C.bad;
-  const letters = bigWord(screen.title);
-  const useBig = letters !== null && bigWordWidth(screen.title) <= width - 4;
-  const titleRows = useBig ? BIG_ROWS : 1;
-  const statsH = screen.stats.length + 2;
-  const listH = screen.list.items.length;
-  const need = titleRows + 1 + 1 + 1 + statsH + 1 + listH;
-  const padTop = Math.max(0, Math.min(2, Math.floor((height - need) / 3)));
-  const out = [];
-  for (let i = 0;i < padTop; i++)
-    out.push("");
-  if (useBig && height - padTop >= need) {
-    for (const r of letters)
-      out.push(center(theme.bold(theme.fg(color, r)), width));
-  } else {
-    out.push(center(theme.bold(theme.fg(color, `===  ${screen.title}  ===`)), width));
-  }
-  out.push("");
-  out.push(center(theme.dim(screen.subtitle), width));
-  out.push("");
-  const statsW = Math.min(width - 4, Math.max(24, screen.stats.reduce((m, s) => Math.max(m, visibleWidth(s)), 0) + 4));
-  const pad = " ".repeat(Math.max(0, Math.floor((width - statsW) / 2)));
-  out.push(`${pad}+${"-".repeat(statsW - 2)}+`);
-  for (const s of screen.stats)
-    out.push(`${pad}| ${padClip(s, statsW - 4)} |`);
-  out.push(`${pad}+${"-".repeat(statsW - 2)}+`);
-  out.push("");
-  const remaining = Math.max(1, height - out.length);
-  const list = listLines(screen.list, Math.max(20, width - pad.length), theme, remaining, accent);
-  for (const l of list)
-    out.push(pad + l);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/overlays.ts
-function plainListBody(list, theme, maxLines, accent, width) {
-  const out = [];
-  const push = (line, enabled, focused) => {
-    if (!enabled)
-      out.push(theme.dim(line));
-    else
-      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
-  };
-  for (const item of list.items) {
-    const focused = list.focusI !== null && item.i === list.focusI;
-    const cursor = focused ? "> " : "  ";
-    const keyPart = item.key !== null && item.action !== null ? `[${item.key}] ` : item.key !== null ? `    ` : "    ";
-    const notePart = item.note !== null ? `  (${item.note})` : "";
-    const head = `${cursor}${keyPart}${item.label}${notePart}`;
-    if (item.sub === null) {
-      push(head, item.enabled, focused);
-      continue;
-    }
-    const oneLine = `${head}  - ${item.sub}`;
-    if (visibleWidth(oneLine) <= width) {
-      push(oneLine, item.enabled, focused);
-      continue;
-    }
-    push(head, item.enabled, focused);
-    for (const line of wrapPlain(item.sub, Math.max(10, width - 8))) {
-      out.push(theme.dim(`        ${line}`));
-    }
-  }
-  if (list.pages > 1)
-    out.push(theme.dim(`第 ${list.page + 1}/${list.pages} 页 - [n] 下一页 [b] 上一页`));
-  return out.slice(0, maxLines);
-}
-function choiceBody(o, theme, maxLines, accent) {
-  const out = [];
-  out.push(theme.dim(`选择 ${o.constraint}${o.canCancel ? "  (Esc 取消)" : ""}`));
-  out.push("");
-  for (const item of o.list.items) {
-    const focused = o.list.focusI !== null && item.i === o.list.focusI;
-    const cursor = focused ? "> " : "  ";
-    const mark = o.single ? "" : o.selected.includes(item.i) ? "[x] " : "[ ] ";
-    const line = `${cursor}[${item.key ?? " "}] ${mark}${item.label}`;
-    if (o.selected.includes(item.i))
-      out.push(theme.bold(theme.fg(C.gold, line)));
-    else
-      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
-  }
-  if (o.list.pages > 1)
-    out.push(theme.dim(`第 ${o.list.page + 1}/${o.list.pages} 页 - [n] 下一页 [b] 上一页`));
-  if (!o.single) {
-    out.push("");
-    out.push(theme.dim(`已选 ${o.selected.length} 张 - [Enter] 确认`));
-  }
-  return out.slice(0, maxLines);
-}
-var INSPECT_MAX_W = 38;
-var INSPECT_MIN_PAIR_W = 24;
-var INSPECT_GAP = 2;
-function inspectBody(rules, keywords) {
-  const body = [...rules];
-  if (keywords.length > 0) {
-    body.push("");
-    for (const k of keywords)
-      body.push(`${k.name}: ${k.text}`);
-  }
-  return body;
-}
-function inspectRows(overlay, width, height, theme) {
-  const alt = overlay.alt;
-  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
-  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
-  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
-  const current = {
-    caption: "当前",
-    data: {
-      key: null,
-      cost: overlay.cost,
-      name: overlay.name,
-      color: overlay.color,
-      type: overlay.type,
-      targeted: overlay.targeted,
-      rules: inspectBody(overlay.rules, overlay.keywords),
-      dim: false
-    }
-  };
-  const cols = [current];
-  if (paired && alt !== null) {
-    const other = {
-      caption: alt.side === "right" ? "升级后" : "未升级",
-      data: {
-        ...current.data,
-        cost: alt.cost,
-        name: alt.name,
-        rules: inspectBody(alt.rules, alt.keywords),
-        dim: true
-      }
-    };
-    cols.splice(alt.side === "right" ? 1 : 0, 0, other);
-  }
-  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
-  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
-  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
-  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
-  const gap = " ".repeat(INSPECT_GAP);
-  const out = [""];
-  if (paired)
-    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
-  for (let r = 0;r < h; r++)
-    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
-  out.push("");
-  const what = overlay.chip;
-  out.push(center(theme.dim(`${overlay.count > 1 ? `${what} ${overlay.index + 1}/${overlay.count} - ` : ""}[上/下/左/右] 切换  [Esc] 关闭`), width));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function powerDetailRows(overlay, width, height, theme) {
-  const w = Math.min(INSPECT_MAX_W, width - 4);
-  const rules = inspectBody(overlay.rules, overlay.keywords);
-  const data = {
-    key: null,
-    cost: null,
-    name: overlay.name,
-    color: overlay.color,
-    type: overlay.type,
-    targeted: false,
-    rules,
-    dim: false
-  };
-  const tallest = rules.reduce((m, l) => m + (l.length === 0 ? 1 : wrapPlain(l, w - 4).length), 0);
-  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - 3));
-  const box = cardBox(data, w, h, theme);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - w) / 2)));
-  const out = [""];
-  for (const row of box)
-    out.push(pad + row);
-  out.push("");
-  out.push(center(theme.dim("[Esc] 返回"), width));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function compendiumDetailRows(overlay, width, height, theme) {
-  const alt = overlay.alt;
-  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
-  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
-  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
-  const base = {
-    caption: "原版",
-    data: {
-      key: null,
-      cost: overlay.cost,
-      name: overlay.name,
-      color: overlay.color,
-      type: overlay.type,
-      targeted: overlay.targeted,
-      rules: inspectBody(overlay.rules, overlay.keywords),
-      dim: false
-    }
-  };
-  const cols = [base];
-  if (paired && alt !== null) {
-    cols.push({
-      caption: "升级版",
-      data: {
-        ...base.data,
-        cost: alt.cost,
-        name: alt.name,
-        rules: inspectBody(alt.rules, alt.keywords),
-        dim: true
-      }
-    });
-  }
-  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
-  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
-  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
-  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
-  const gap = " ".repeat(INSPECT_GAP);
-  const out = [""];
-  if (paired)
-    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
-  for (let r = 0;r < h; r++)
-    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
-  out.push("");
-  const navigation = overlay.prev === null || overlay.next === null ? "[Esc] 返回" : "[上/下/左/右] 切换  [Esc] 返回";
-  out.push(center(theme.dim(navigation), width));
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-function renderOverlay(overlay, width, height, theme, accent = C.current) {
-  const boxW = Math.min(width - 2, 76);
-  const bodyMax = Math.max(1, height - 4);
-  let title;
-  let body;
-  switch (overlay.kind) {
-    case "confirmQuit":
-      title = "退出？";
-      body = [
-        "离开尖塔，回到终端？",
-        theme.dim("每次行动后都会保存进度 - 随时可以继续。"),
-        "",
-        `${theme.bold("[y]")} 退出    ${theme.bold("[n]")} 继续游戏`
-      ];
-      break;
-    case "potionMenu": {
-      title = overlay.name;
-      const w = Math.min(width - 2, 76) - 4;
-      body = [
-        ...overlay.text !== null ? wrapPlain(overlay.text, w) : [],
-        overlay.targeted ? theme.dim("对目标投掷（需要战斗中）。") : theme.dim("随时可以饮用。"),
-        ...overlay.blocked !== null ? [theme.dim(`(${overlay.blocked})`)] : [],
-        "",
-        `${theme.bold("[u]")} 使用    ${theme.bold("[d]")} 丢弃    ${theme.bold("[Esc]")} 取消`
-      ];
-      break;
-    }
-    case "inspect":
-      return inspectRows(overlay, width, height, theme);
-    case "powerDetail":
-      return powerDetailRows(overlay, width, height, theme);
-    case "compendiumDetail":
-      return compendiumDetailRows(overlay, width, height, theme);
-    case "map": {
-      const out2 = renderMap(overlay.map, width, height, theme, accent);
-      return out2.slice(0, height).map((l) => padClip(l, width));
-    }
-    case "log": {
-      title = overlay.title;
-      const from = overlay.lines.length - Math.min(bodyMax, overlay.lines.length);
-      body = overlay.lines.slice(from).map((l, i) => from + i >= overlay.currentFrom ? theme.fg(C.text, l) : theme.dim(l));
-      if (body.length === 0)
-        body = [theme.dim("(还没有发生任何事)")];
-      break;
-    }
-    case "choice":
-      title = overlay.title;
-      body = choiceBody(overlay, theme, bodyMax, accent);
-      break;
-    case "list":
-      title = overlay.title;
-      body = plainListBody(overlay.list, theme, bodyMax, accent, boxW - 4);
-      break;
-  }
-  const box = boxLines(title, body.slice(0, bodyMax), boxW, theme);
-  const pad = " ".repeat(Math.max(0, Math.floor((width - boxW) / 2)));
-  const out = box.map((l) => pad + l);
-  return out.slice(0, height).map((l) => padClip(l, width));
-}
-
-// src/cli/render/frame.ts
-var MIN_COLS = 80;
-var MIN_ROWS = 24;
-function tooSmall(size) {
-  const { cols, rows } = size;
-  const lines = new Array(rows).fill("");
-  const mid = Math.floor(rows / 2);
-  const msg1 = "终端太小";
-  const msg2 = `需要至少 ${MIN_COLS}x${MIN_ROWS}（当前 ${cols}x${rows}）`;
-  if (mid - 1 >= 0)
-    lines[mid - 1] = center(msg1, cols);
-  if (mid + 1 < rows)
-    lines[mid + 1] = center(msg2, cols);
-  return lines.map((l) => padClip(l, cols));
-}
-function potionCell(h, theme, full) {
-  return h.potions.map((p) => p === null ? theme.dim("-") : theme.fg(C.good, full ? p.name : p.letter)).join(full ? " " : "");
-}
-function headerLine(view, cols, theme) {
-  const h = view.header;
-  if (!h)
-    return "";
-  const keys = `${h.keys.emerald ? "绿" : "-"}${h.keys.ruby ? "红" : "-"}${h.keys.sapphire ? "蓝" : "-"}`;
-  const name = theme.fg(h.accent, h.name);
-  const seed = theme.dim(h.seed);
-  const build = (potions) => [
-    theme.fg(C.hp, `生命 ${h.hp}/${h.maxHp}`),
-    theme.fg(C.gold, `金币 ${h.gold}`),
-    `层${h.floor} 幕${h.act}`,
-    `进阶${h.ascension}`,
-    `钥:${keys}`,
-    `药水 ${potions}`,
-    `牌组 ${h.deckCount}`,
-    `遗物 ${h.relicCount}`,
-    name,
-    seed
-  ];
-  const ladder = (cells) => [
-    cells,
-    cells.slice(0, 9),
-    [cells[0], cells[1], cells[2], cells[3], cells[5], cells[6], cells[7], cells[8]],
-    [cells[0], cells[1], cells[2], cells[5], cells[6], cells[7], cells[8]]
-  ];
-  for (const full of [true, false]) {
-    for (const t of ladder(build(potionCell(h, theme, full)))) {
-      const line = ` ${t.join(" | ")}`;
-      if (visibleWidth(line) <= cols)
-        return line;
-    }
-  }
-  const narrow = ladder(build(potionCell(h, theme, false)));
-  return ` ${narrow[narrow.length - 1].join(" | ")}`;
-}
-function screenLabel(view) {
-  const s = view.screen;
-  switch (s.kind) {
-    case "menu":
-      return "主菜单";
-    case "map":
-      return `地图 - 第${s.act}幕`;
-    case "combat":
-      return `战斗 - 第${s.turn}回合`;
-    default:
-      return s.title;
-  }
-}
-function renderBody(view, cols, bodyH, theme) {
-  const a = view.accent;
-  if (view.overlay)
-    return renderOverlay(view.overlay, cols, bodyH, theme, a);
-  const s = view.screen;
-  switch (s.kind) {
-    case "menu":
-      return renderMenu(s, cols, bodyH, theme);
-    case "map":
-      return renderMap(s, cols, bodyH, theme, a);
-    case "combat":
-      return renderCombat(s, view.targeting, cols, bodyH, theme, a);
-    case "neow":
-      return renderNeow(s, cols, bodyH, theme, a);
-    case "event":
-      return renderEvent(s, cols, bodyH, theme, a);
-    case "shop":
-      return renderShop(s, cols, bodyH, theme, a);
-    case "rest":
-      return renderRest(s, cols, bodyH, theme, a);
-    case "rewards":
-      return renderRewards(s, cols, bodyH, theme, a);
-    case "treasure":
-      return renderTreasure(s, cols, bodyH, theme, a);
-    case "gameOver":
-      return renderGameOver(s, cols, bodyH, theme, a);
-  }
-}
-function renderFrame(view, size, theme) {
-  const cols = Math.max(1, size.cols);
-  const rows = Math.max(1, size.rows);
-  if (cols < MIN_COLS || rows < MIN_ROWS)
-    return tooSmall({ cols, rows });
-  const lines = [];
-  lines.push(headerLine(view, cols, theme));
-  lines.push(theme.dim(rule(screenLabel(view), cols)));
-  const bodyH = rows - 3;
-  const tip = tipHeight(bodyH);
-  const screenH = bodyH - tip;
-  const body = renderBody(view, cols, screenH, theme);
-  for (let i = 0;i < screenH; i++)
-    lines.push(body[i] ?? "");
-  const toastInPanel = tip > 0 ? view.toast : null;
-  if (tip > 0)
-    lines.push(...renderTooltip(view.tooltip, cols, tip, theme, toastInPanel));
-  const bottom = view.toast !== null && toastInPanel === null ? theme.inverse(padClip(` ${view.toast}`, cols)) : theme.dim(padClip(view.hint, cols));
-  lines.push(bottom);
-  return lines.map((l) => padClip(l, cols));
 }
 
 // src/engine/combat/intents.ts
@@ -51928,6 +51778,72 @@ function toAscii(s) {
   return out;
 }
 
+// src/cli/text/scoring.ts
+var SCORE_LABELS = {
+  floors: "攀爬的楼层",
+  enemies: "杀死的敌人",
+  elite1: "塔底 精英击杀",
+  elite2: "城市 精英击杀",
+  elite3: "深处 精英击杀",
+  bosses: "打败Boss",
+  champion: "勇士",
+  beyondPerfect: "全面完胜",
+  perfect: "完胜",
+  overkill: "虐杀",
+  combo: "连续技",
+  ascension: "进阶",
+  poopy: "便便",
+  speedster: "高速",
+  lightSpeed: "光速",
+  highlander: "独一无二",
+  shiny: "亮闪闪的好东西",
+  iLikeGold: "真的好喜欢钱啊",
+  rainingMoney: "下钱雨啦",
+  moneyMoney: "好多好多钱",
+  mysteryMachine: "寻谜问道",
+  collector: "卡牌收藏者",
+  pauper: "平淡是真",
+  encyclopedian: "百科全书",
+  librarian: "图书管理员",
+  stuffed: "饕餮",
+  wellFed: "饱餐",
+  curses: "诅咒！",
+  heartbreaker: "碎心者"
+};
+var COUNTED = new Set([
+  "floors",
+  "enemies",
+  "elite1",
+  "elite2",
+  "elite3",
+  "bosses",
+  "champion",
+  "perfect",
+  "ascension",
+  "iLikeGold",
+  "rainingMoney",
+  "moneyMoney",
+  "mysteryMachine",
+  "collector"
+]);
+function scoreRowLabel(row) {
+  const name = SCORE_LABELS[row.id];
+  return COUNTED.has(row.id) && row.count !== undefined ? `${name} (${row.count})` : name;
+}
+function scorePointsText(points) {
+  return points >= 0 ? `+${points}` : String(points);
+}
+function formatPlayTime(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const seconds = total % 60;
+  const hh = String(hours).padStart(2, "0");
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(seconds).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
 // src/cli/text/logfmt.ts
 function isObj(v) {
   return typeof v === "object" && v !== null;
@@ -52325,6 +52241,7 @@ function keyFor(k) {
   return k === 9 ? "0" : String(k + 1);
 }
 var LIST_PAGE_SIZE = 10;
+var GAME_OVER_SCORE_PAGE_ITEMS = 12;
 function makeList(all, page, focusI = null) {
   const pages = Math.max(1, Math.ceil(all.length / LIST_PAGE_SIZE));
   const fI = focusI !== null && all.length > 0 ? Math.max(0, Math.min(focusI, all.length - 1)) : null;
@@ -52552,7 +52469,8 @@ function buildHeader(g, bundle) {
     potions: run.potions.map((id) => id === null ? null : potionSlotView(bundle, id)),
     deckCount: run.deck.length,
     relicCount: run.relics.length,
-    seed: seedLabel(g)
+    seed: seedLabel(g),
+    elapsed: formatPlayTime(run.score?.playTimeMs ?? 0)
   };
 }
 function menuFocusCount(hasContinue) {
@@ -53115,9 +53033,18 @@ function buildEvent(g, room, page, focusI, bundle) {
 }
 function buildGameOver(g, room, page, focusI, bundle) {
   const name = characterName(bundle, g.run.character);
+  const score = scoreRun(g.run, bundle);
+  const scoreRows = score.rows.map((r) => ({
+    label: toAscii(scoreRowLabel(r)),
+    points: r.points,
+    pointsText: scorePointsText(r.points)
+  }));
+  const scorePages = Math.max(1, Math.ceil(scoreRows.length / GAME_OVER_SCORE_PAGE_ITEMS));
+  const scorePage = Math.max(0, Math.min(page, scorePages - 1));
+  const elapsed = formatPlayTime(g.run.score?.playTimeMs ?? 0);
   const items = [
-    { label: "再次攀登", sub: "同样的英雄，下一个种子", action: ui({ type: "rerun" }) },
-    { label: "返回主菜单", action: ui({ type: "backToMenu" }) }
+    { label: "再来一局", action: ui({ type: "rerun" }) },
+    { label: "主菜单", action: ui({ type: "backToMenu" }) }
   ];
   return {
     kind: "gameOver",
@@ -53129,7 +53056,12 @@ function buildGameOver(g, room, page, focusI, bundle) {
       toAscii(`第 ${g.run.floor} 层 - 第 ${g.run.act} 幕`),
       toAscii(`种子 ${seedLabel(g)}`)
     ],
-    list: makeList(items, page, focusI)
+    elapsed,
+    scoreRows,
+    scorePage,
+    scorePages,
+    totalScore: score.totalScore,
+    list: makeList(items, 0, focusI)
   };
 }
 function choiceTitle(bundle, reason) {
@@ -54502,8 +54434,11 @@ function hintFor(mode, view) {
       const paging = s.list.pages > 1 ? "  [n/b] 翻页" : "";
       return `[1-9] 选择${paging}  [d/r/p] 牌组/遗物/药水  [m] 地图  [q] 退出`;
     }
-    case "gameOver":
-      return "[1] 新游戏  [2] 主菜单  [q] 退出";
+    case "gameOver": {
+      const s = view.screen;
+      const paging = s.scorePages > 1 ? "  [n/b/方向键] 翻页" : "";
+      return `[Tab] 选择  [1] 再来一局  [2] 主菜单${paging}  [q] 退出`;
+    }
   }
 }
 function buildView(game, ui2, bundle) {
@@ -54619,6 +54554,458 @@ function buildView(game, ui2, bundle) {
     focusIdx: focus.idx,
     vimKeys: ui2.vimKeys
   };
+}
+
+// src/cli/render/gameOver.ts
+function scoreCell(item, colW, theme) {
+  const ptsW = visibleWidth(item.pointsText);
+  const labelW = Math.max(0, colW - ptsW - 1);
+  const label = padClip(item.label, labelW);
+  const color = item.points < 0 ? C.bad : C.good;
+  return `${label} ${theme.fg(color, item.pointsText)}`;
+}
+function buttonBox2(key, label, focused, boxW, theme, accent) {
+  const inner2 = boxW - 2;
+  const plain = ` ${key ?? " "}  ${label}`;
+  const text = focused ? theme.bold(theme.fg(accent, plain)) : plain;
+  const edge = theme.fg(focused ? accent : C.dim, "+" + "-".repeat(inner2 - 2) + "+");
+  const bar2 = theme.fg(focused ? accent : C.dim, "|");
+  return [edge, `${bar2}${padClip(center(text, inner2), inner2)}${bar2}`, edge];
+}
+function renderGameOver(screen, width, height, theme, accent = C.current) {
+  const color = screen.victory ? C.gold : C.bad;
+  const content = [];
+  content.push(center(theme.bold(theme.fg(color, `===  ${screen.title}  ===`)), width));
+  content.push("");
+  content.push(center(theme.dim(screen.subtitle), width));
+  content.push("");
+  const maxMeta = Math.max(10, width - 4);
+  const clock = `用时 ${screen.elapsed}`;
+  const meta = [];
+  if (screen.stats.length === 0) {
+    meta.push(clock);
+  } else {
+    const first = `${screen.stats[0]}  |  ${clock}`;
+    if (visibleWidth(first) <= maxMeta)
+      meta.push(first);
+    else {
+      meta.push(screen.stats[0]);
+      meta.push(clock);
+    }
+    for (let i = 1;i < screen.stats.length; i += 2) {
+      meta.push(screen.stats.slice(i, i + 2).join("    "));
+    }
+  }
+  for (const line of meta)
+    content.push(center(theme.dim(line), width));
+  content.push("");
+  const gap = 4;
+  const colW = Math.max(12, Math.min(40, Math.floor((width - 4 - gap) / 2)));
+  const tableW = colW * 2 + gap;
+  const tableLeft = Math.max(0, Math.floor((width - tableW) / 2));
+  const start = screen.scorePage * GAME_OVER_SCORE_PAGE_ITEMS;
+  const pageItems = screen.scoreRows.slice(start, start + GAME_OVER_SCORE_PAGE_ITEMS);
+  for (let r = 0;r < pageItems.length; r += 2) {
+    const left = scoreCell(pageItems[r], colW, theme);
+    const right = pageItems[r + 1] ? scoreCell(pageItems[r + 1], colW, theme) : " ".repeat(colW);
+    content.push(" ".repeat(tableLeft) + left + " ".repeat(gap) + right);
+  }
+  if (screen.scorePages > 1) {
+    const pager = `第 ${screen.scorePage + 1}/${screen.scorePages} 页  [n/b/方向键] 翻页`;
+    content.push(center(theme.dim(pager), width));
+  }
+  content.push(center(theme.bold(theme.fg(C.gold, `总分：${screen.totalScore}`)), width));
+  content.push("");
+  const boxW = 18;
+  const btnGap = 4;
+  const boxes = screen.list.items.map((it) => buttonBox2(it.key, it.label, screen.list.focusI === it.i, boxW, theme, accent));
+  const actionW = boxes.length * boxW + Math.max(0, boxes.length - 1) * btnGap;
+  const actionLeft = Math.max(0, Math.floor((width - actionW) / 2));
+  for (let r = 0;r < 3; r++) {
+    const line = boxes.map((b) => b[r]).join(" ".repeat(btnGap));
+    content.push(" ".repeat(actionLeft) + line);
+  }
+  const top = Math.max(0, Math.floor((height - content.length) / 2));
+  const out = [];
+  for (let i = 0;i < top; i++)
+    out.push("");
+  out.push(...content);
+  while (out.length < height)
+    out.push("");
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/overlays.ts
+function plainListBody(list, theme, maxLines, accent, width) {
+  const out = [];
+  const push = (line, enabled, focused) => {
+    if (!enabled)
+      out.push(theme.dim(line));
+    else
+      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
+  };
+  for (const item of list.items) {
+    const focused = list.focusI !== null && item.i === list.focusI;
+    const cursor = focused ? "> " : "  ";
+    const keyPart = item.key !== null && item.action !== null ? `[${item.key}] ` : item.key !== null ? `    ` : "    ";
+    const notePart = item.note !== null ? `  (${item.note})` : "";
+    const head = `${cursor}${keyPart}${item.label}${notePart}`;
+    if (item.sub === null) {
+      push(head, item.enabled, focused);
+      continue;
+    }
+    const oneLine = `${head}  - ${item.sub}`;
+    if (visibleWidth(oneLine) <= width) {
+      push(oneLine, item.enabled, focused);
+      continue;
+    }
+    push(head, item.enabled, focused);
+    for (const line of wrapPlain(item.sub, Math.max(10, width - 8))) {
+      out.push(theme.dim(`        ${line}`));
+    }
+  }
+  if (list.pages > 1)
+    out.push(theme.dim(`第 ${list.page + 1}/${list.pages} 页 - [n] 下一页 [b] 上一页`));
+  return out.slice(0, maxLines);
+}
+function choiceBody(o, theme, maxLines, accent) {
+  const out = [];
+  out.push(theme.dim(`选择 ${o.constraint}${o.canCancel ? "  (Esc 取消)" : ""}`));
+  out.push("");
+  for (const item of o.list.items) {
+    const focused = o.list.focusI !== null && item.i === o.list.focusI;
+    const cursor = focused ? "> " : "  ";
+    const mark = o.single ? "" : o.selected.includes(item.i) ? "[x] " : "[ ] ";
+    const line = `${cursor}[${item.key ?? " "}] ${mark}${item.label}`;
+    if (o.selected.includes(item.i))
+      out.push(theme.bold(theme.fg(C.gold, line)));
+    else
+      out.push(focused ? theme.bold(theme.fg(accent, line)) : line);
+  }
+  if (o.list.pages > 1)
+    out.push(theme.dim(`第 ${o.list.page + 1}/${o.list.pages} 页 - [n] 下一页 [b] 上一页`));
+  if (!o.single) {
+    out.push("");
+    out.push(theme.dim(`已选 ${o.selected.length} 张 - [Enter] 确认`));
+  }
+  return out.slice(0, maxLines);
+}
+var INSPECT_MAX_W = 38;
+var INSPECT_MIN_PAIR_W = 24;
+var INSPECT_GAP = 2;
+function inspectBody(rules, keywords) {
+  const body = [...rules];
+  if (keywords.length > 0) {
+    body.push("");
+    for (const k of keywords)
+      body.push(`${k.name}: ${k.text}`);
+  }
+  return body;
+}
+function inspectRows(overlay, width, height, theme) {
+  const alt = overlay.alt;
+  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
+  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
+  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
+  const current = {
+    caption: "当前",
+    data: {
+      key: null,
+      cost: overlay.cost,
+      name: overlay.name,
+      color: overlay.color,
+      type: overlay.type,
+      targeted: overlay.targeted,
+      rules: inspectBody(overlay.rules, overlay.keywords),
+      dim: false
+    }
+  };
+  const cols = [current];
+  if (paired && alt !== null) {
+    const other = {
+      caption: alt.side === "right" ? "升级后" : "未升级",
+      data: {
+        ...current.data,
+        cost: alt.cost,
+        name: alt.name,
+        rules: inspectBody(alt.rules, alt.keywords),
+        dim: true
+      }
+    };
+    cols.splice(alt.side === "right" ? 1 : 0, 0, other);
+  }
+  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
+  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
+  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
+  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
+  const gap = " ".repeat(INSPECT_GAP);
+  const out = [""];
+  if (paired)
+    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
+  for (let r = 0;r < h; r++)
+    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
+  out.push("");
+  const what = overlay.chip;
+  out.push(center(theme.dim(`${overlay.count > 1 ? `${what} ${overlay.index + 1}/${overlay.count} - ` : ""}[上/下/左/右] 切换  [Esc] 关闭`), width));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function powerDetailRows(overlay, width, height, theme) {
+  const w = Math.min(INSPECT_MAX_W, width - 4);
+  const rules = inspectBody(overlay.rules, overlay.keywords);
+  const data = {
+    key: null,
+    cost: null,
+    name: overlay.name,
+    color: overlay.color,
+    type: overlay.type,
+    targeted: false,
+    rules,
+    dim: false
+  };
+  const tallest = rules.reduce((m, l) => m + (l.length === 0 ? 1 : wrapPlain(l, w - 4).length), 0);
+  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - 3));
+  const box = cardBox(data, w, h, theme);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - w) / 2)));
+  const out = [""];
+  for (const row of box)
+    out.push(pad + row);
+  out.push("");
+  out.push(center(theme.dim("[Esc] 返回"), width));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function compendiumDetailRows(overlay, width, height, theme) {
+  const alt = overlay.alt;
+  const pairW = Math.min(INSPECT_MAX_W, Math.floor((width - 4 - INSPECT_GAP) / 2));
+  const paired = alt !== null && pairW >= INSPECT_MIN_PAIR_W;
+  const w = paired ? pairW : Math.min(INSPECT_MAX_W, width - 4);
+  const base = {
+    caption: "原版",
+    data: {
+      key: null,
+      cost: overlay.cost,
+      name: overlay.name,
+      color: overlay.color,
+      type: overlay.type,
+      targeted: overlay.targeted,
+      rules: inspectBody(overlay.rules, overlay.keywords),
+      dim: false
+    }
+  };
+  const cols = [base];
+  if (paired && alt !== null) {
+    cols.push({
+      caption: "升级版",
+      data: {
+        ...base.data,
+        cost: alt.cost,
+        name: alt.name,
+        rules: inspectBody(alt.rules, alt.keywords),
+        dim: true
+      }
+    });
+  }
+  const tallest = cols.reduce((m, c) => Math.max(m, c.data.rules.flatMap((l) => l.length === 0 ? [""] : wrapPlain(l, w - 4)).length), 0);
+  const h = Math.max(6, Math.min(4 + Math.max(1, tallest), height - (paired ? 4 : 3)));
+  const boxes = cols.map((c) => cardBox(c.data, w, h, theme));
+  const total = w * cols.length + INSPECT_GAP * (cols.length - 1);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - total) / 2)));
+  const gap = " ".repeat(INSPECT_GAP);
+  const out = [""];
+  if (paired)
+    out.push(pad + cols.map((c) => theme.dim(padClip(center(c.caption, w), w))).join(gap));
+  for (let r = 0;r < h; r++)
+    out.push(pad + boxes.map((b) => b[r] ?? "").join(gap));
+  out.push("");
+  const navigation = overlay.prev === null || overlay.next === null ? "[Esc] 返回" : "[上/下/左/右] 切换  [Esc] 返回";
+  out.push(center(theme.dim(navigation), width));
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+function renderOverlay(overlay, width, height, theme, accent = C.current) {
+  const boxW = Math.min(width - 2, 76);
+  const bodyMax = Math.max(1, height - 4);
+  let title;
+  let body;
+  switch (overlay.kind) {
+    case "confirmQuit":
+      title = "退出？";
+      body = [
+        "离开尖塔，回到终端？",
+        theme.dim("每次行动后都会保存进度 - 随时可以继续。"),
+        "",
+        `${theme.bold("[y]")} 退出    ${theme.bold("[n]")} 继续游戏`
+      ];
+      break;
+    case "potionMenu": {
+      title = overlay.name;
+      const w = Math.min(width - 2, 76) - 4;
+      body = [
+        ...overlay.text !== null ? wrapPlain(overlay.text, w) : [],
+        overlay.targeted ? theme.dim("对目标投掷（需要战斗中）。") : theme.dim("随时可以饮用。"),
+        ...overlay.blocked !== null ? [theme.dim(`(${overlay.blocked})`)] : [],
+        "",
+        `${theme.bold("[u]")} 使用    ${theme.bold("[d]")} 丢弃    ${theme.bold("[Esc]")} 取消`
+      ];
+      break;
+    }
+    case "inspect":
+      return inspectRows(overlay, width, height, theme);
+    case "powerDetail":
+      return powerDetailRows(overlay, width, height, theme);
+    case "compendiumDetail":
+      return compendiumDetailRows(overlay, width, height, theme);
+    case "map": {
+      const out2 = renderMap(overlay.map, width, height, theme, accent);
+      return out2.slice(0, height).map((l) => padClip(l, width));
+    }
+    case "log": {
+      title = overlay.title;
+      const from = overlay.lines.length - Math.min(bodyMax, overlay.lines.length);
+      body = overlay.lines.slice(from).map((l, i) => from + i >= overlay.currentFrom ? theme.fg(C.text, l) : theme.dim(l));
+      if (body.length === 0)
+        body = [theme.dim("(还没有发生任何事)")];
+      break;
+    }
+    case "choice":
+      title = overlay.title;
+      body = choiceBody(overlay, theme, bodyMax, accent);
+      break;
+    case "list":
+      title = overlay.title;
+      body = plainListBody(overlay.list, theme, bodyMax, accent, boxW - 4);
+      break;
+  }
+  const box = boxLines(title, body.slice(0, bodyMax), boxW, theme);
+  const pad = " ".repeat(Math.max(0, Math.floor((width - boxW) / 2)));
+  const out = box.map((l) => pad + l);
+  return out.slice(0, height).map((l) => padClip(l, width));
+}
+
+// src/cli/render/frame.ts
+var MIN_COLS = 80;
+var MIN_ROWS = 24;
+function tooSmall(size) {
+  const { cols, rows } = size;
+  const lines = new Array(rows).fill("");
+  const mid = Math.floor(rows / 2);
+  const msg1 = "终端太小";
+  const msg2 = `需要至少 ${MIN_COLS}x${MIN_ROWS}（当前 ${cols}x${rows}）`;
+  if (mid - 1 >= 0)
+    lines[mid - 1] = center(msg1, cols);
+  if (mid + 1 < rows)
+    lines[mid + 1] = center(msg2, cols);
+  return lines.map((l) => padClip(l, cols));
+}
+function potionCell(h, theme, full) {
+  return h.potions.map((p) => p === null ? theme.dim("-") : theme.fg(C.good, full ? p.name : p.letter)).join(full ? " " : "");
+}
+function headerLine(view, cols, theme) {
+  const h = view.header;
+  if (!h)
+    return "";
+  const keys = `${h.keys.emerald ? "绿" : "-"}${h.keys.ruby ? "红" : "-"}${h.keys.sapphire ? "蓝" : "-"}`;
+  const name = theme.fg(h.accent, h.name);
+  const seed = theme.dim(h.seed);
+  const elapsed = theme.dim(`用时 ${h.elapsed}`);
+  const attempts = [
+    { potions: "full", ascension: true, keys: true, seed: true, deck: true, relic: true },
+    { potions: "full", ascension: true, keys: true, seed: false, deck: true, relic: true },
+    { potions: "full", ascension: true, keys: false, seed: false, deck: true, relic: true },
+    { potions: "full", ascension: false, keys: false, seed: false, deck: true, relic: true },
+    { potions: "short", ascension: false, keys: false, seed: false, deck: true, relic: true },
+    { potions: "none", ascension: false, keys: false, seed: false, deck: true, relic: true },
+    { potions: "none", ascension: false, keys: false, seed: false, deck: false, relic: true },
+    { potions: "none", ascension: false, keys: false, seed: false, deck: false, relic: false }
+  ];
+  let fallback = "";
+  for (const a of attempts) {
+    const cells = [
+      theme.fg(C.hp, `生命 ${h.hp}/${h.maxHp}`),
+      theme.fg(C.gold, `金币 ${h.gold}`),
+      `层${h.floor} 幕${h.act}`,
+      elapsed
+    ];
+    if (a.ascension)
+      cells.push(`进阶${h.ascension}`);
+    if (a.keys)
+      cells.push(`钥:${keys}`);
+    if (a.potions !== "none")
+      cells.push(`药水 ${potionCell(h, theme, a.potions === "full")}`);
+    if (a.deck)
+      cells.push(`牌组 ${h.deckCount}`);
+    if (a.relic)
+      cells.push(`遗物 ${h.relicCount}`);
+    cells.push(name);
+    if (a.seed)
+      cells.push(seed);
+    const line = ` ${cells.join(" | ")}`;
+    fallback = line;
+    if (visibleWidth(line) <= cols)
+      return line;
+  }
+  return fallback;
+}
+function screenLabel(view) {
+  const s = view.screen;
+  switch (s.kind) {
+    case "menu":
+      return "主菜单";
+    case "map":
+      return `地图 - 第${s.act}幕`;
+    case "combat":
+      return `战斗 - 第${s.turn}回合`;
+    default:
+      return s.title;
+  }
+}
+function renderBody(view, cols, bodyH, theme) {
+  const a = view.accent;
+  if (view.overlay)
+    return renderOverlay(view.overlay, cols, bodyH, theme, a);
+  const s = view.screen;
+  switch (s.kind) {
+    case "menu":
+      return renderMenu(s, cols, bodyH, theme);
+    case "map":
+      return renderMap(s, cols, bodyH, theme, a);
+    case "combat":
+      return renderCombat(s, view.targeting, cols, bodyH, theme, a);
+    case "neow":
+      return renderNeow(s, cols, bodyH, theme, a);
+    case "event":
+      return renderEvent(s, cols, bodyH, theme, a);
+    case "shop":
+      return renderShop(s, cols, bodyH, theme, a);
+    case "rest":
+      return renderRest(s, cols, bodyH, theme, a);
+    case "rewards":
+      return renderRewards(s, cols, bodyH, theme, a);
+    case "treasure":
+      return renderTreasure(s, cols, bodyH, theme, a);
+    case "gameOver":
+      return renderGameOver(s, cols, bodyH, theme, a);
+  }
+}
+function renderFrame(view, size, theme) {
+  const cols = Math.max(1, size.cols);
+  const rows = Math.max(1, size.rows);
+  if (cols < MIN_COLS || rows < MIN_ROWS)
+    return tooSmall({ cols, rows });
+  const lines = [];
+  lines.push(headerLine(view, cols, theme));
+  lines.push(theme.dim(rule(screenLabel(view), cols)));
+  const bodyH = rows - 3;
+  const tip = tipHeight(bodyH);
+  const screenH = bodyH - tip;
+  const body = renderBody(view, cols, screenH, theme);
+  for (let i = 0;i < screenH; i++)
+    lines.push(body[i] ?? "");
+  const toastInPanel = tip > 0 ? view.toast : null;
+  if (tip > 0)
+    lines.push(...renderTooltip(view.tooltip, cols, tip, theme, toastInPanel));
+  const bottom = view.toast !== null && toastInPanel === null ? theme.inverse(padClip(` ${view.toast}`, cols)) : theme.dim(padClip(view.hint, cols));
+  lines.push(bottom);
+  return lines.map((l) => padClip(l, cols));
 }
 
 // src/cli/input/keymap.ts
@@ -55093,6 +55480,30 @@ function dispatch(key, view) {
       const s = view.screen;
       if (s.kind === "menu" || s.kind === "map" || s.kind === "combat")
         return null;
+      if (s.kind === "gameOver") {
+        if (key.kind === "tab")
+          return focusStep(view, 1);
+        if (key.kind === "shiftTab")
+          return focusStep(view, -1);
+        if (s.scorePages > 1) {
+          if (key.kind === "up" || key.kind === "left") {
+            return s.scorePage > 0 ? ui({ type: "page", delta: -1 }) : null;
+          }
+          if (key.kind === "down" || key.kind === "right") {
+            return s.scorePage < s.scorePages - 1 ? ui({ type: "page", delta: 1 }) : null;
+          }
+          if (key.kind === "char") {
+            if (key.ch === "n")
+              return s.scorePage < s.scorePages - 1 ? ui({ type: "page", delta: 1 }) : null;
+            if (key.ch === "b")
+              return s.scorePage > 0 ? ui({ type: "page", delta: -1 }) : null;
+          }
+        } else if (key.kind === "char" && key.ch === "n") {
+          return ui({ type: "rerun" });
+        }
+        if (key.kind === "char" && key.ch === "m")
+          return ui({ type: "backToMenu" });
+      }
       if (key.kind === "esc") {
         if (view.focusIdx !== null)
           return ui({ type: "focusClear" });
@@ -55139,8 +55550,6 @@ function dispatch(key, view) {
       if (view.mode === "shop" && ch === "c")
         return cmd({ cmd: "proceed" });
       if (view.mode === "gameOver") {
-        if (ch === "n")
-          return ui({ type: "rerun" });
         if (ch === "m")
           return ui({ type: "backToMenu" });
       }
@@ -55220,6 +55629,14 @@ function runApp(deps) {
   const { term, saves } = deps;
   const options = deps.options ?? {};
   const bundle = deps.bundle ?? buildBaseContentBundle();
+  const clock = deps.clock ?? {
+    now: () => Date.now(),
+    every: (ms, cb) => {
+      const id = setInterval(cb, ms);
+      return () => clearInterval(id);
+    }
+  };
+  let lastTick = clock.now();
   const prefs = saves.readPrefs();
   const noColor = options.noColor === true || prefs.color === false;
   let theme = themeFor(prefs.theme ?? "light", noColor);
@@ -55239,6 +55656,16 @@ function runApp(deps) {
     vimKeys: prefs.vimKeys ?? false,
     theme: prefs.theme ?? "light"
   });
+  const collectTime = () => {
+    if (!game || ui2.screen !== "run" || game.run.room?.kind === "gameOver")
+      return 0;
+    const now = clock.now();
+    const dt = Math.max(0, now - lastTick);
+    lastTick = now;
+    if (dt > 0)
+      addPlayTime(game.run, dt);
+    return dt;
+  };
   const savePrefs = () => {
     saves.writePrefs({
       seed: ui2.seed,
@@ -55294,6 +55721,7 @@ function runApp(deps) {
   const doAdvance = (cmd2) => {
     if (!game)
       return;
+    collectTime();
     const prev = game;
     ui2 = { ...ui2, targeting: null };
     try {
@@ -55342,6 +55770,7 @@ function runApp(deps) {
       return;
     }
     game = created;
+    lastTick = clock.now();
     ui2 = resetRunUi({ ...ui2, screen: "run", log: [] });
     absorbEvents(created.eventLog);
     saves.writeSave(created);
@@ -55355,6 +55784,7 @@ function runApp(deps) {
     const prevGame = game;
     const prevUi = ui2;
     game = restored;
+    lastTick = clock.now();
     ui2 = resetRunUi({
       ...ui2,
       screen: "run",
@@ -55372,6 +55802,8 @@ function runApp(deps) {
     }
   };
   const backToMenu = () => {
+    if (collectTime() > 0 && game)
+      saves.writeSave(game);
     ui2 = resetRunUi({ ...ui2, screen: "menu" });
     refreshMenuSave();
   };
@@ -55388,10 +55820,15 @@ function runApp(deps) {
   };
   return new Promise((resolve) => {
     let done = false;
+    let stopClock = null;
     const quit = () => {
       if (done)
         return;
       done = true;
+      stopClock?.();
+      stopClock = null;
+      if (collectTime() > 0 && game)
+        saves.writeSave(game);
       term.restore();
       resolve({ game, ui: ui2 });
     };
@@ -55452,6 +55889,19 @@ function runApp(deps) {
       if (!done)
         paint();
     });
+    if (!done) {
+      lastTick = clock.now();
+      stopClock = clock.every(1000, () => {
+        if (done)
+          return;
+        if (ui2.screen !== "run" || !game || game.run.room?.kind === "gameOver")
+          return;
+        if (collectTime() === 0)
+          return;
+        saves.writeSave(game);
+        paint();
+      });
+    }
   });
 }
 
@@ -65443,5 +65893,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=5C12B861F664A26064756E2164756E21
-//# sourceMappingURL=chunk-z6rjzhd1.js.map
+//# debugId=D13F2D14CD3DEC6564756E2164756E21
+//# sourceMappingURL=chunk-farbcbpv.js.map

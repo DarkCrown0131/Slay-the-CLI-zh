@@ -72,6 +72,10 @@ with monospace fonts and ANSI color, and it also opens directly in a browser.
   wrap at both ends. Upgradable cards show the base and upgraded versions side
   by side, and effect descriptions use the relic-free baseline with variables
   such as `X` left in place.
+- **Settlement and play time.** The header shows how long the current run has
+  lasted. The game-over screen lists every earned score bonus and the total;
+  when the list needs more room it pages, while "play again" and "main menu"
+  stay fixed at the bottom.
 
 ## Getting started
 

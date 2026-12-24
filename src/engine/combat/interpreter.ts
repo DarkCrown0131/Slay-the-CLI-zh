@@ -14,6 +14,7 @@ import { calcMonsterBlock } from "./damageCalc";
 import { card, drawCards, moveCard, pileOf, reshuffleDiscardIntoDraw, shuffleDrawPile } from "./piles";
 import { channelOrb, evokeOrb, changeOrbSlots, triggerEndOfTurnOrbs, triggerStartOfTurnOrbs } from "./orbRuntime";
 import { changeStance, gainMantra, stanceAtEndOfTurn } from "./stanceRuntime";
+import { ensureScore } from "../run/scoring";
 
 const ITERATION_CAP = 20000; // infinite-combo guard (Dead Branch + Corruption loops)
 
@@ -246,6 +247,7 @@ function applyDamage(ctx: EffectCtx, target: ActorRef, info: DamageInfo): void {
     d = foldHookScoped(ctx, target, "powers", "onAttackedToChangeDamage", d, info);
     d = Math.max(0, Math.floor(foldHookScoped(ctx, target, "powers", "onLoseHp", d))); // Invincible cap
     if (d > 0) {
+      if (d >= 99) ensureScore(ctx.run).overkill = true;
       m.hp = Math.max(0, m.hp - d);
       fireHook(ctx, target, "wasHPLost", info, d);
     }
@@ -267,6 +269,8 @@ function applyDamage(ctx: EffectCtx, target: ActorRef, info: DamageInfo): void {
   if (d > 0) {
     ctx.run.hp = Math.max(0, ctx.run.hp - d);
     ctx.combat!.combatFlags.hpLostThisCombat += d;
+    ctx.combat!.combatFlags.damageTakenThisCombat += d;
+    if (info.type === "hpLoss") ctx.combat!.combatFlags.hpLossThisCombat += d;
     fireHook(ctx, PLAYER, "wasHPLost", info, d);
     checkBloodied(ctx);
   }
@@ -291,6 +295,8 @@ function applyHpLoss(ctx: EffectCtx, target: ActorRef, amount: number): void {
   if (d <= 0) return;
   ctx.run.hp = Math.max(0, ctx.run.hp - d);
   ctx.combat!.combatFlags.hpLostThisCombat += d;
+  ctx.combat!.combatFlags.damageTakenThisCombat += d;
+  ctx.combat!.combatFlags.hpLossThisCombat += d;
   fireHook(ctx, PLAYER, "wasHPLost", { type: "hpLoss", source: null, amount: d }, d);
   checkBloodied(ctx);
   if (ctx.run.hp <= 0) playerDeath(ctx);
@@ -543,6 +549,7 @@ function resolveCardPlay(ctx: EffectCtx, item: CardQueueItem): void {
   item.exhaustOnUse ||= cardHasKeyword(c, def, "exhaust");
   combat.turnFlags.cardsPlayedThisTurn++;
   combat.combatFlags.cardsPlayedThisCombat++;
+  if (combat.turnFlags.cardsPlayedThisTurn >= 20) ensureScore(ctx.run).combo = true;
   if (def.type === "attack") {
     combat.turnFlags.attacksPlayedThisTurn++;
     combat.combatFlags.attacksPlayedThisCombat++;

@@ -9,6 +9,7 @@ import type { CardId, PotionId, RelicId } from "../core/ids";
 import type { Rng } from "../core/rng";
 import type { RolledCard } from "./rewards";
 import { classCardPool, colorlessCardPool, cursePool, returnRandomPotion, obtainRelicFromPool } from "./rewards";
+import { addGoldGained } from "./scoring";
 
 // --- tables (meta.neow; audited by tests/audit/metaAudit.test.ts) -------------------
 
@@ -236,9 +237,11 @@ export function applyNeowBonus(ctx: EffectCtx, bonus: NeowBonus): NeowFollowUp {
       return null;
     case "HUNDRED_GOLD":
       run.gold += NEOW_BONUS_VALUES.HUNDRED_GOLD;
+      addGoldGained(run, NEOW_BONUS_VALUES.HUNDRED_GOLD);
       return null;
     case "TWO_FIFTY_GOLD":
       run.gold += NEOW_BONUS_VALUES.TWO_FIFTY_GOLD;
+      addGoldGained(run, NEOW_BONUS_VALUES.TWO_FIFTY_GOLD);
       return null;
     case "THREE_ENEMY_KILL":
       // Neow's Lament: first 3 combats start enemies at 1 HP (combat hook is relic content)

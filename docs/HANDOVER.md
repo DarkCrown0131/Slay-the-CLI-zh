@@ -15,7 +15,7 @@
   2. 浏览器版：同一套游戏代码跑在 xterm.js 上，静态站点可直接玩。
   3. 亮/暗主题切换（白底为默认），选择会被记住。
   4. 存档导出/导入（网页工具栏），与终端版存档格式相同。
-- 版本：`package.json` 的 `version`（当前 `0.12.7`）是唯一版本号，标题页和
+- 版本：`package.json` 的 `version`（当前 `0.12.8`）是唯一版本号，标题页和
   README 会打印它。汉化与网页版属于玩家可见改动，bump 按 `AGENTS.md` 第 9 节走。
 - 技术栈：Bun + TypeScript，`dependencies` 保持为空（零运行时依赖），
   devDependency 用于类型检查、Node 启动入口（`tsx`）与浏览器版打包（xterm.js）。
@@ -143,6 +143,21 @@ bun run fuzz               # 引擎改动后跑
   `width-violations`（行宽是否恰好等于 cols），必须是 0。
 - 这个 fork 已经放开了上游"ASCII only"的硬约束：界面允许中文，
   但要求每行显示宽度仍严格等于终端列数（中文按两格计）。
+
+### 结算、官方计分与计时
+
+- 计分实现在 `src/engine/run/scoring.ts`，只读状态，列出原版实际可颁发的全部奖项
+  （基础进度、各项遗物与卡组、生命、金币、房间条件，以及进阶倍率与碎心者）。
+  原版永不颁发的 Alchemist、Cheater、Minimalist、On My Own Terms 不显示。
+  计分口径取自原版 `GameOverScreen.calcScore/checkScoreBonus` 等反编译源码；
+  计数器保存在 `run.score`（`RunScoreState`），随存档保存，旧存档缺少时按零回退。
+- 计时只算实际对局时间：菜单和退出后不计；顶栏与结算画面以 `hh:mm:ss` 显示，
+  每秒写入存档。`src/cli/app.ts` 通过可注入的 `Clock` 驱动，
+  `tests/cli/playTime.test.ts` 用假时钟验证暂停、续玩与不足一秒的收尾。
+- 结算画面 `src/cli/render/gameOver.ts` 显示标题、用时、已得加分项的两列表格
+  （每页 12 项，最后一行不足两项时左对齐）、居中总分和底部固定的
+  “再来一局 / 主菜单”。多页时用 `n/b` 或方向键翻页，`Tab`、`1/2` 与 `Enter`
+  始终对应底部两个动作。
 
 ## 6. 14 件遗物接线（已完成）
 

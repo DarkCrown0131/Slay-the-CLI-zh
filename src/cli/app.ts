@@ -27,6 +27,7 @@ import {
 } from "./text/runlogic";
 import { zhEngineError } from "./text/engineErrors";
 import type { SaveIo } from "./io/saves";
+import { addPlayTime } from "../engine/run/scoring";
 
 export interface AppOptions {
   seed?: string;
@@ -42,6 +43,13 @@ export interface AppDeps {
   bundle?: ContentBundle;
   /** startup update check result (main.ts does the io; see io/update.ts) */
   update?: { behind: number } | null;
+  /** Injectable wall clock so timing can be tested without waiting. */
+  clock?: AppClock;
+}
+
+export interface AppClock {
+  now(): number;
+  every(ms: number, cb: () => void): () => void;
 }
 
 export interface AppResult {
@@ -57,6 +65,14 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
   const { term, saves } = deps;
   const options = deps.options ?? {};
   const bundle = deps.bundle ?? buildBaseContentBundle();
+  const clock: AppClock = deps.clock ?? {
+    now: () => Date.now(),
+    every: (ms, cb) => {
+      const id = setInterval(cb, ms);
+      return () => clearInterval(id);
+    },
+  };
+  let lastTick = clock.now();
   const prefs = saves.readPrefs();
   const noColor = options.noColor === true || prefs.color === false;
   let theme: Theme = themeFor(prefs.theme ?? "light", noColor);
@@ -78,6 +94,17 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
     vimKeys: prefs.vimKeys ?? false,
     theme: prefs.theme ?? "light",
   });
+
+  /** Credit an active run up to this instant. Returns the elapsed milliseconds
+   *  so the caller can persist the last sub-second portion before leaving. */
+  const collectTime = (): number => {
+    if (!game || ui.screen !== "run" || game.run.room?.kind === "gameOver") return 0;
+    const now = clock.now();
+    const dt = Math.max(0, now - lastTick);
+    lastTick = now;
+    if (dt > 0) addPlayTime(game.run, dt);
+    return dt;
+  };
 
   /** prefs.json is the menu's memory: whatever the next launch should come
    *  back to. Written on a new run and whenever a setting is flipped. */
@@ -149,6 +176,9 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
 
   const doAdvance = (cmd: Command): void => {
     if (!game) return;
+    // Include the time since the last tick/second before the command can end
+    // the run, so the settlement clock and score reflect the whole attempt.
+    collectTime();
     const prev = game;
     ui = { ...ui, targeting: null };
     try {
@@ -205,6 +235,7 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
       return;
     }
     game = created;
+    lastTick = clock.now();
     ui = resetRunUi({ ...ui, screen: "run", log: [] });
     absorbEvents(created.eventLog);
     saves.writeSave(created);
@@ -219,6 +250,7 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
     const prevGame = game;
     const prevUi = ui;
     game = restored;
+    lastTick = clock.now();
     ui = resetRunUi({
       ...ui,
       screen: "run",
@@ -239,6 +271,7 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
   };
 
   const backToMenu = (): void => {
+    if (collectTime() > 0 && game) saves.writeSave(game);
     ui = resetRunUi({ ...ui, screen: "menu" });
     refreshMenuSave();
   };
@@ -256,9 +289,13 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
 
   return new Promise<AppResult>((resolve) => {
     let done = false;
+    let stopClock: (() => void) | null = null;
     const quit = (): void => {
       if (done) return;
       done = true;
+      stopClock?.();
+      stopClock = null;
+      if (collectTime() > 0 && game) saves.writeSave(game);
       term.restore();
       resolve({ game, ui });
     };
@@ -321,5 +358,16 @@ export function runApp(deps: AppDeps): Promise<AppResult> {
       }
       if (!done) paint();
     });
+
+    if (!done) {
+      lastTick = clock.now();
+      stopClock = clock.every(1000, () => {
+        if (done) return;
+        if (ui.screen !== "run" || !game || game.run.room?.kind === "gameOver") return;
+        if (collectTime() === 0) return;
+        saves.writeSave(game);
+        paint();
+      });
+    }
   });
 }

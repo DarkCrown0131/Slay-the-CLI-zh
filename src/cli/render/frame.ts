@@ -56,35 +56,47 @@ function headerLine(view: View, cols: number, theme: Theme): string {
   const keys = `${h.keys.emerald ? "绿" : "-"}${h.keys.ruby ? "红" : "-"}${h.keys.sapphire ? "蓝" : "-"}`;
   const name = theme.fg(h.accent, h.name);
   const seed = theme.dim(h.seed);
-  const build = (potions: string): string[] => [
-    theme.fg(C.hp, `生命 ${h.hp}/${h.maxHp}`),
-    theme.fg(C.gold, `金币 ${h.gold}`),
-    `层${h.floor} 幕${h.act}`,
-    `进阶${h.ascension}`,
-    `钥:${keys}`,
-    `药水 ${potions}`,
-    `牌组 ${h.deckCount}`,
-    `遗物 ${h.relicCount}`,
-    name,
-    seed,
+  const elapsed = theme.dim(`用时 ${h.elapsed}`);
+  // The header is one line. The timer is part of every run, so shed optional
+  // context (seed, keys, ascension, potion detail) before dropping it. Keep
+  // health, gold, progress, the hero and the clock even at 80 columns.
+  const attempts: {
+    potions: "full" | "short" | "none";
+    ascension: boolean;
+    keys: boolean;
+    seed: boolean;
+    deck: boolean;
+    relic: boolean;
+  }[] = [
+    { potions: "full", ascension: true, keys: true, seed: true, deck: true, relic: true },
+    { potions: "full", ascension: true, keys: true, seed: false, deck: true, relic: true },
+    { potions: "full", ascension: true, keys: false, seed: false, deck: true, relic: true },
+    { potions: "full", ascension: false, keys: false, seed: false, deck: true, relic: true },
+    { potions: "short", ascension: false, keys: false, seed: false, deck: true, relic: true },
+    { potions: "none", ascension: false, keys: false, seed: false, deck: true, relic: true },
+    { potions: "none", ascension: false, keys: false, seed: false, deck: false, relic: true },
+    { potions: "none", ascension: false, keys: false, seed: false, deck: false, relic: false },
   ];
-  // The header is one line. Shed the least useful cells in order - seed, keys,
-  // ascension - and keep the hero name, which is the one cell a player looks
-  // for. Potion names get a second pass before falling back to initials.
-  const ladder = (cells: string[]): string[][] => [
-    cells,
-    cells.slice(0, 9),
-    [cells[0]!, cells[1]!, cells[2]!, cells[3]!, cells[5]!, cells[6]!, cells[7]!, cells[8]!],
-    [cells[0]!, cells[1]!, cells[2]!, cells[5]!, cells[6]!, cells[7]!, cells[8]!],
-  ];
-  for (const full of [true, false]) {
-    for (const t of ladder(build(potionCell(h, theme, full)))) {
-      const line = ` ${t.join(" | ")}`;
-      if (visibleWidth(line) <= cols) return line;
-    }
+  let fallback = "";
+  for (const a of attempts) {
+    const cells = [
+      theme.fg(C.hp, `生命 ${h.hp}/${h.maxHp}`),
+      theme.fg(C.gold, `金币 ${h.gold}`),
+      `层${h.floor} 幕${h.act}`,
+      elapsed,
+    ];
+    if (a.ascension) cells.push(`进阶${h.ascension}`);
+    if (a.keys) cells.push(`钥:${keys}`);
+    if (a.potions !== "none") cells.push(`药水 ${potionCell(h, theme, a.potions === "full")}`);
+    if (a.deck) cells.push(`牌组 ${h.deckCount}`);
+    if (a.relic) cells.push(`遗物 ${h.relicCount}`);
+    cells.push(name);
+    if (a.seed) cells.push(seed);
+    const line = ` ${cells.join(" | ")}`;
+    fallback = line;
+    if (visibleWidth(line) <= cols) return line;
   }
-  const narrow = ladder(build(potionCell(h, theme, false)));
-  return ` ${narrow[narrow.length - 1]!.join(" | ")}`;
+  return fallback;
 }
 
 function screenLabel(view: View): string {

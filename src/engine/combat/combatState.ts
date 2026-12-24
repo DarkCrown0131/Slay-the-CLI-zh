@@ -114,6 +114,10 @@ export interface CombatState {
     powersPlayedThisCombat: number;
     turnsTaken: number;
     hpLostThisCombat: number;
+    /** Damage actually removed from the player (HP_LOSS included). */
+    damageTakenThisCombat: number;
+    /** Portion of damageTaken lost through HP_LOSS (Champion/Perfect exemption). */
+    hpLossThisCombat: number;
     /** monster encounter id for reward bookkeeping */
     encounterId: string;
   };

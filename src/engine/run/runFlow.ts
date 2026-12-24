@@ -38,6 +38,7 @@ import { setupTreasureRoom, openChestContents } from "./treasure";
 import { applyRest, applySmith, canSmith } from "./rest";
 import { getNeowOptions, applyNeowBonus, applyNeowDrawback } from "./neow";
 import { enterEventRoom, handleEventOption, handleEventCombatVictory } from "./eventRuntime";
+import { addGoldGained, ensureScore, initialScoreState } from "./scoring";
 
 // --- constants (audited against meta.json by tests) --------------------------------
 
@@ -219,6 +220,7 @@ export function initRunState(
       seenEvents: [],
       turnsThisRun: 0,
     },
+    score: initialScoreState(maxHp),
   };
 
   initActEventPools(run, bundle, 1);
@@ -384,9 +386,30 @@ export function handleCombatVictory(state: GameState, ctx: EffectCtx, registry: 
   const room = run.room;
   if (room?.kind !== "combat") return;
   if (room.eventCombat) {
-    // event-room flow: rewards are event-defined (run/eventRuntime.ts)
+    // Original event battles stay inside an EventRoom, not a MonsterRoom, so
+    // the kill, elite, champion, boss and perfect tallies do not apply here.
+    // Run-wide overkill/combo flags are already recorded when they happen.
+    // Rewards and fight-count bookkeeping are event-defined (eventRuntime.ts).
     handleEventCombatVictory(state, ctx);
     return;
+  }
+  const combat = state.combat;
+  if (combat) {
+    const score = ensureScore(run);
+    const flags = combat.combatFlags;
+    if (room.roomKind === "monster") {
+      if (!combat.monsters.some((m) => m.isEscaped)) score.monsterWins++;
+    } else {
+      if (room.roomKind === "elite") {
+        if (run.act === 1) score.elites1Slain++;
+        else if (run.act === 2) score.elites2Slain++;
+        else if (run.act === 3) score.elites3Slain++;
+        if ((flags.damageTakenThisCombat ?? 0) - (flags.hpLossThisCombat ?? 0) <= 0) score.championsKilled++;
+      } else if (room.roomKind === "boss") {
+        score.bossesSlain++;
+        if ((flags.damageTakenThisCombat ?? 0) - (flags.hpLossThisCombat ?? 0) <= 0) score.perfectBosses++;
+      }
+    }
   }
   state.combat = null;
   ctx.combat = null;
@@ -510,7 +533,11 @@ function addCardToDeck(ctx: EffectCtx, defId: string, upgraded: boolean): void {
 }
 
 function gainGold(ctx: EffectCtx, amount: number): void {
-  ctx.run.gold += Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  const n = Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  if (n > 0) {
+    ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 
 /** Maw Bank pays out until the first Gold is spent in a shop. */
@@ -750,6 +777,10 @@ export function handleRunCommand(state: GameState, ctx: EffectCtx, registry: Rng
       run.floor += cmd.y === MAP_HEIGHT ? 1 : cmd.y - fromY;
       registry.reseedFloorStreams(run.floor);
       const resolved: RoomKind = targetKind === "unknown" ? resolveUnknownRoom(ctx) : targetKind;
+    // The original increments mysteryMachine when entering an EventRoom map
+    // node. Every ? node starts as an EventRoom, even when its outcome is a
+    // monster, merchant or treasure.
+    if (targetKind === "unknown") ensureScore(run).mysteryRooms++;
       enterResolvedRoom(state, ctx, resolved, burning);
       break;
     }

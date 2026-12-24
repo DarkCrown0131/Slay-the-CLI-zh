@@ -1,6 +1,7 @@
 // Run-level state: everything that persists between combats. Plain JSON data.
 
 import type { CardId, CharacterId, EventId, MonsterId, PotionId, RelicId } from "../core/ids";
+import type { RunScoreState } from "./scoring";
 
 export interface MasterCard {
   defId: CardId;
@@ -212,4 +213,6 @@ export interface RunState {
     /** A20: the second act-3 boss has been queued/fought */
     a20SecondBoss?: boolean;
   };
+  /** Score counters absent from saves written before scoring existed. */
+  score?: RunScoreState;
 }

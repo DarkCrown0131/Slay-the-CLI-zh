@@ -94,6 +94,8 @@ export function buildCombatState(
       powersPlayedThisCombat: 0,
       turnsTaken: 0,
       hpLostThisCombat: 0,
+      damageTakenThisCombat: 0,
+      hpLossThisCombat: 0,
       encounterId,
     },
   };

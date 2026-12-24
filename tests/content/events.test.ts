@@ -184,6 +184,13 @@ describe("act 1 events", () => {
       expect(rw.entries.some((e) => e.kind === "relic")).toBe(remaining.includes("RELIC"));
       expect(rw.entries.filter((e) => e.kind === "card").length).toBe(3);
       expect(s.run.history.eliteKillsThisAct).toBe(elitesBefore + 1);
+      // Original event battles run inside an EventRoom, so they do not award
+      // MonsterRoom kill/elite/champion credits for the final score.
+      expect(s.run.score?.monsterWins ?? 0).toBe(0);
+      expect(s.run.score?.elites1Slain ?? 0).toBe(0);
+      expect(s.run.score?.elites2Slain ?? 0).toBe(0);
+      expect(s.run.score?.elites3Slain ?? 0).toBe(0);
+      expect(s.run.score?.championsKilled ?? 0).toBe(0);
       s = advance(s, { cmd: "skipRewards" }, bundle);
       expect(roomOf(s).kind).toBe("map");
       return;

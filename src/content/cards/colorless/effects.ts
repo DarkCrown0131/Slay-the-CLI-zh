@@ -15,6 +15,7 @@ import { executeAction, exhaustCard, makeTempCard } from "../../../engine/combat
 import { moveCard, reshuffleDiscardIntoDraw } from "../../../engine/combat/piles";
 import { applyPower, getPower } from "../../../engine/combat/powerRuntime";
 import { foldHook } from "../../../engine/core/hooks";
+import { addGoldGained } from "../../../engine/run/scoring";
 
 // ------------------------------------------------------------------------------
 // helpers
@@ -123,7 +124,10 @@ export function addClassCardsToDrawCostZero(ctx: EffectCtx, n: number, type: "at
 /** Gold gain folded through onGainGold (Ectoplasm zeroes it, Bloody Idol heals). */
 export function gainGoldFolded(ctx: EffectCtx, amount: number): void {
   const n = Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount));
-  if (n > 0) ctx.run.gold += n;
+  if (n > 0) {
+    ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 
 /** Can this card be upgraded mid-combat (Apotheosis)? Statuses/curses never. */

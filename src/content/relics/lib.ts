@@ -21,6 +21,7 @@ import { foldHook, fireHook } from "../../engine/core/hooks";
 import { PLAYER, monster } from "../../engine/core/ids";
 import { makeTempCard } from "../../engine/combat/interpreter";
 import { moveCard } from "../../engine/combat/piles";
+import { addGoldGained } from "../../engine/run/scoring";
 
 /** Relic counter accessor shorthand (relic hooks always receive one). */
 export const cnt = (ctx: HookCtx) => ctx.relicCounter!;
@@ -62,7 +63,10 @@ export function healPlayer(ctx: EffectCtx, amount: number): void {
 /** Gold gain folded through onGainGold (Ectoplasm zeroes it, Bloody Idol heals). */
 export function gainGold(ctx: EffectCtx, amount: number): void {
   const n = Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount));
-  if (n > 0) ctx.run.gold += n;
+  if (n > 0) {
+    ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 
 export function charColor(character: CharacterId): "red" | "green" | "blue" | "purple" {

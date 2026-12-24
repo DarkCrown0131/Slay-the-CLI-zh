@@ -461,6 +461,28 @@ function dispatch(key: Key, view: View): KeyAction | null {
     case "gameOver": {
       const s = view.screen;
       if (s.kind === "menu" || s.kind === "map" || s.kind === "combat") return null;
+      if (s.kind === "gameOver") {
+        // Score pages take the arrows and n/b; the two fixed actions stay
+        // reachable with Tab, 1/2 and Enter. `n` keeps its old single-page
+        // new-run shortcut when there is nothing to page through.
+        if (key.kind === "tab") return focusStep(view, 1);
+        if (key.kind === "shiftTab") return focusStep(view, -1);
+        if (s.scorePages > 1) {
+          if (key.kind === "up" || key.kind === "left") {
+            return s.scorePage > 0 ? ui({ type: "page", delta: -1 }) : null;
+          }
+          if (key.kind === "down" || key.kind === "right") {
+            return s.scorePage < s.scorePages - 1 ? ui({ type: "page", delta: 1 }) : null;
+          }
+          if (key.kind === "char") {
+            if (key.ch === "n") return s.scorePage < s.scorePages - 1 ? ui({ type: "page", delta: 1 }) : null;
+            if (key.ch === "b") return s.scorePage > 0 ? ui({ type: "page", delta: -1 }) : null;
+          }
+        } else if (key.kind === "char" && key.ch === "n") {
+            return ui({ type: "rerun" });
+        }
+        if (key.kind === "char" && key.ch === "m") return ui({ type: "backToMenu" });
+      }
       if (key.kind === "esc") {
         if (view.focusIdx !== null) return ui({ type: "focusClear" });
         // the run is already over on the game-over screen, so Esc may leave;
@@ -503,7 +525,6 @@ function dispatch(key: Key, view: View): KeyAction | null {
       if (view.mode === "rewards" && ch === "c") return cmd({ cmd: "skipRewards" });
       if (view.mode === "shop" && ch === "c") return cmd({ cmd: "proceed" });
       if (view.mode === "gameOver") {
-        if (ch === "n") return ui({ type: "rerun" });
         if (ch === "m") return ui({ type: "backToMenu" });
       }
       return globalRunKeys(ch, view);

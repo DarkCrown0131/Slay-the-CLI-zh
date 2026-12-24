@@ -12,6 +12,7 @@ import type { PendingChoice } from "../../engine/core/actions";
 import { getIntents, type IntentInfo, type IntentPower } from "../../engine/combat/intents";
 import { peekRelicFromPool } from "../../engine/run/rewards";
 import { getCardPreviews, previewCardAt, type CardPreview } from "../../engine/combat/preview";
+import { scoreRun } from "../../engine/run/scoring";
 import {
   titleCase,
   isCharacterId,
@@ -62,6 +63,7 @@ import { CARD_TYPE_ACCENTS } from "../text/runlogic";
 import type { EventMatchKeepView } from "../text/runlogic";
 import { zhEventText } from "../text/zh-event";
 import { toAscii } from "../text/ascii";
+import { formatPlayTime, scorePointsText, scoreRowLabel } from "../text/scoring";
 import { COMPENDIUM_CATEGORIES, RARITY_ZH, TYPE_ZH, compendiumCategory, compendiumEntries } from "../text/compendium";
 import type { CompendiumCategoryId } from "../text/compendium";
 import type { UiState, Overlay, PileName, InspectSource, PowerActor } from "./uiState";
@@ -101,6 +103,8 @@ export interface HeaderView {
   deckCount: number;
   relicCount: number;
   seed: string;
+  /** hh:mm:ss elapsed while the run has been active */
+  elapsed: string;
 }
 
 export interface ListItemView {
@@ -363,6 +367,12 @@ export interface GameOverView {
   subtitle: string;
   /** hero + ascension / floor + act / seed */
   stats: string[];
+  elapsed: string;
+  /** Achieved official score rows, in the original settlement order. */
+  scoreRows: { label: string; points: number; pointsText: string }[];
+  scorePage: number;
+  scorePages: number;
+  totalScore: number;
   list: ListView;
 }
 
@@ -512,6 +522,8 @@ interface RawItem {
 }
 
 export const LIST_PAGE_SIZE = 10;
+/** Six two-column rows fit comfortably even in the 80x24 settlement view. */
+export const GAME_OVER_SCORE_PAGE_ITEMS = 12;
 
 /** Slice a full item list to one page. When a focus cursor is given, the
  *  page auto-follows it (arrow selection scrolls through page boundaries). */
@@ -787,6 +799,7 @@ function buildHeader(g: GameState, bundle: ContentBundle): HeaderView {
     deckCount: run.deck.length,
     relicCount: run.relics.length,
     seed: seedLabel(g),
+    elapsed: formatPlayTime(run.score?.playTimeMs ?? 0),
   };
 }
 
@@ -1440,9 +1453,18 @@ function buildEvent(g: GameState, room: Extract<RoomState, { kind: "event" }>, p
 
 function buildGameOver(g: GameState, room: Extract<RoomState, { kind: "gameOver" }>, page: number, focusI: number | null, bundle: ContentBundle): GameOverView {
   const name = characterName(bundle, g.run.character);
+  const score = scoreRun(g.run, bundle);
+  const scoreRows = score.rows.map((r) => ({
+    label: toAscii(scoreRowLabel(r)),
+    points: r.points,
+    pointsText: scorePointsText(r.points),
+  }));
+  const scorePages = Math.max(1, Math.ceil(scoreRows.length / GAME_OVER_SCORE_PAGE_ITEMS));
+  const scorePage = Math.max(0, Math.min(page, scorePages - 1));
+  const elapsed = formatPlayTime(g.run.score?.playTimeMs ?? 0);
   const items: RawItem[] = [
-    { label: "再次攀登", sub: "同样的英雄，下一个种子", action: uiAct({ type: "rerun" }) },
-    { label: "返回主菜单", action: uiAct({ type: "backToMenu" }) },
+    { label: "再来一局", action: uiAct({ type: "rerun" }) },
+    { label: "主菜单", action: uiAct({ type: "backToMenu" }) },
   ];
   return {
     kind: "gameOver",
@@ -1454,7 +1476,12 @@ function buildGameOver(g: GameState, room: Extract<RoomState, { kind: "gameOver"
       toAscii(`第 ${g.run.floor} 层 - 第 ${g.run.act} 幕`),
       toAscii(`种子 ${seedLabel(g)}`),
     ],
-    list: makeList(items, page, focusI),
+    elapsed,
+    scoreRows,
+    scorePage,
+    scorePages,
+    totalScore: score.totalScore,
+    list: makeList(items, 0, focusI),
   };
 }
 
@@ -3028,8 +3055,11 @@ function hintFor(
       const paging = s.list.pages > 1 ? "  [n/b] 翻页" : "";
       return `[1-9] 选择${paging}  [d/r/p] 牌组/遗物/药水  [m] 地图  [q] 退出`;
     }
-    case "gameOver":
-      return "[1] 新游戏  [2] 主菜单  [q] 退出";
+    case "gameOver": {
+      const s = view.screen as GameOverView;
+      const paging = s.scorePages > 1 ? "  [n/b/方向键] 翻页" : "";
+      return `[Tab] 选择  [1] 再来一局  [2] 主菜单${paging}  [q] 退出`;
+    }
   }
 }
 

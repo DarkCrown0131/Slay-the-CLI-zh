@@ -20,6 +20,7 @@ import { PLAYER } from "../../engine/core/ids";
 import { foldHook, vetoHook } from "../../engine/core/hooks";
 import { f32mul } from "../../engine/core/math";
 import { JavaRandom, javaShuffle } from "../../engine/core/rng";
+import { addGoldGained } from "../../engine/run/scoring";
 import {
   cardGroupEntries,
   classCardPool,
@@ -126,7 +127,11 @@ export function loseMaxHp(ctx: EffectCtx, amount: number): void {
 }
 
 export function gainGold(ctx: EffectCtx, amount: number): void {
-  ctx.run.gold += Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  const n = Math.max(0, Math.floor(foldHook(ctx, PLAYER, "onGainGold", amount)));
+  if (n > 0) {
+    ctx.run.gold += n;
+    addGoldGained(ctx.run, n);
+  }
 }
 
 export function loseGold(ctx: EffectCtx, amount: number): void {
