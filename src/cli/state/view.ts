@@ -12,6 +12,7 @@ import type { PendingChoice } from "../../engine/core/actions";
 import { getIntents, type IntentInfo, type IntentPower } from "../../engine/combat/intents";
 import { peekRelicFromPool } from "../../engine/run/rewards";
 import { getCardPreviews, previewCardAt, type CardPreview } from "../../engine/combat/preview";
+import { effectiveCost } from "../../engine/combat/interpreter";
 import { scoreRun } from "../../engine/run/scoring";
 import {
   titleCase,
@@ -543,11 +544,16 @@ function makeList(all: RawItem[], page: number, focusI: number | null = null): L
   return { items, page: p, pages, total: all.length, focusI: fI };
 }
 
+function liveInstCost(g: GameState, bundle: ContentBundle, card: CardInstance): number {
+  if (card.cost < 0) return card.cost;
+  return g.combat ? effectiveCost({ bundle, run: g.run, combat: g.combat }, card) : card.costForTurn;
+}
+
 /** ASCII printed cost for a live card instance. */
-function instCostLabel(card: CardInstance): string {
+function instCostLabel(card: CardInstance, cost: number = card.costForTurn): string {
   if (card.cost === -1) return "X";
   if (card.cost === -2) return "-";
-  return String(card.costForTurn);
+  return String(cost);
 }
 
 function masterCostLabel(cost: number): string {
@@ -756,6 +762,7 @@ function isPlayable(
   card: CardInstance,
   energy: number,
   relics: { defId: string }[],
+  cost: number = card.costForTurn,
 ): boolean {
   if (card.cost === -2) {
     // Blue Candle / Medical Kit lift the unplayable gate, at no energy cost.
@@ -766,7 +773,7 @@ function isPlayable(
   }
   if (card.cost === -1) return true;
   if (card.freeToPlayOnce) return true;
-  return energy >= card.costForTurn;
+  return energy >= cost;
 }
 
 function firstRulesLine(defId: string, upgrades: number): string {
@@ -973,14 +980,15 @@ function buildCombat(g: GameState, ui: UiState, bundle: ContentBundle, screenFoc
   const hand = c.player.piles.hand.map((iid, i) => {
     const card = c.cards[iid]!;
     const def = bundle.cards.get(card.defId);
+    const cost = liveInstCost(g, bundle, card);
     return {
       key: keyFor(i),
       name: toAscii(cardName(bundle, card.defId, card.upgrades)),
-      cost: instCostLabel(card),
+      cost: instCostLabel(card, cost),
       type: def?.type ?? "?",
       rarity: def?.rarity ?? "?",
       targeted: cardTargetsEnemy(def),
-      playable: isPlayable(bundle, card, p.energy, g.run.relics),
+      playable: isPlayable(bundle, card, p.energy, g.run.relics, cost),
       rules: cardRulesText(card.defId, card.upgrades)
         .split("\n")
         .filter((l) => l.trim().length > 0)
@@ -1561,7 +1569,7 @@ function buildChoiceOverlay(g: GameState, pending: PendingChoice, ui: UiState, f
           : `deck #${iid}`;
       } else {
         const card = g.combat?.cards[iid];
-        label = card ? `${cardName(bundle, card.defId, card.upgrades)} (${instCostLabel(card)})` : `card #${iid}`;
+        label = card ? `${cardName(bundle, card.defId, card.upgrades)} (${instCostLabel(card, liveInstCost(g, bundle, card))})` : `card #${iid}`;
       }
       if (req.kind === "scry" && i === 0) label += "  (top of draw)";
       return { label };
@@ -1657,7 +1665,7 @@ function inspectables(g: GameState, source: InspectSource, bundle: ContentBundle
       if (!c) return [];
       return c.player.piles.hand.flatMap((iid, at) => {
         const card = c.cards[iid];
-        return card ? [{ kind: "card" as const, at, enter: null, defId: card.defId, upgrades: card.upgrades, cost: instCostLabel(card) }] : [];
+        return card ? [{ kind: "card" as const, at, enter: null, defId: card.defId, upgrades: card.upgrades, cost: instCostLabel(card, liveInstCost(g, bundle, card)) }] : [];
       });
     }
     case "deck":
@@ -1669,7 +1677,7 @@ function inspectables(g: GameState, source: InspectSource, bundle: ContentBundle
         enter: null,
         defId: card.defId,
         upgrades: card.upgrades,
-        cost: instCostLabel(card),
+        cost: instCostLabel(card, liveInstCost(g, bundle, card)),
       }));
     case "relics":
       return g.run.relics.map((r, at) => ({ kind: "relic" as const, at, enter: null, defId: r.defId }));
@@ -1737,7 +1745,7 @@ function inspectables(g: GameState, source: InspectSource, bundle: ContentBundle
           return mc ? [masterCard(bundle, mc.defId, mc.upgrades, at)] : [];
         }
         const card = c.cards[iid];
-        return card ? [{ kind: "card" as const, at, enter: null, defId: card.defId, upgrades: card.upgrades, cost: instCostLabel(card) }] : [];
+        return card ? [{ kind: "card" as const, at, enter: null, defId: card.defId, upgrades: card.upgrades, cost: instCostLabel(card, liveInstCost(g, bundle, card)) }] : [];
       });
     }
   }
@@ -2192,7 +2200,7 @@ function buildOverlay(g: GameState, top: Overlay, ui: UiState, focusI: number | 
         const def = card ? bundle.cards.get(card.defId) : undefined;
         return {
           name: card ? cardName(bundle, card.defId, card.upgrades) : `#${iid}`,
-          cost: card ? instCostLabel(card) : "?",
+          cost: card ? instCostLabel(card, liveInstCost(g, bundle, card)) : "?",
           type: def?.type ?? "?",
         };
       });
@@ -2662,7 +2670,7 @@ function combatFocus(g: GameState, ui: UiState, bundle: ContentBundle, accent: s
     return {
       count,
       idx,
-      tooltip: tipCard(bundle, card.defId, card.upgrades, instCostLabel(card)),
+      tooltip: tipCard(bundle, card.defId, card.upgrades, instCostLabel(card, liveInstCost(g, bundle, card))),
       inspect: inspectAt(g, { of: "hand" }, bundle, k),
     };
   }
@@ -2791,7 +2799,7 @@ function choiceFocus(g: GameState, pending: PendingChoice, overlay: OverlayView,
   }
   const card = g.combat.cards[iid];
   if (!card) return { count, idx, tooltip: tipChoiceItem(overlay.list, idx, accent) };
-  return { count, idx, tooltip: tipCard(bundle, card.defId, card.upgrades, instCostLabel(card)), inspect };
+  return { count, idx, tooltip: tipCard(bundle, card.defId, card.upgrades, instCostLabel(card, liveInstCost(g, bundle, card))), inspect };
 }
 
 function overlayFocus(g: GameState, top: Overlay, overlay: OverlayView, bundle: ContentBundle, accent: string): FocusInfo {
@@ -2828,7 +2836,7 @@ function overlayFocus(g: GameState, top: Overlay, overlay: OverlayView, bundle: 
       return {
         count,
         idx,
-        tooltip: tipCard(bundle, e.card.defId, e.card.upgrades, instCostLabel(e.card)),
+        tooltip: tipCard(bundle, e.card.defId, e.card.upgrades, instCostLabel(e.card, liveInstCost(g, bundle, e.card))),
         inspect: inspectAt(g, { of: "pile", pile: top.pile }, bundle, idx),
       };
     }

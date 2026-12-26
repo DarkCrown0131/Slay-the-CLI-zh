@@ -434,12 +434,12 @@ describe("RECYCLE", () => {
     }
   });
 
-  test("X-cost cards recycle for 0", () => {
+  test("X-cost cards refund the energy you have left", () => {
     let s = fight({ deck: ["RECYCLE", "TEMPEST", "STRIKE_BLUE", "DEFEND_BLUE", "ZAP"] });
     s = play(s, "RECYCLE");
     s = choose(s, [choiceIndexOf(s, "TEMPEST")]);
     expect(pileNames(s, "exhaust")).toEqual(["TEMPEST"]);
-    expect(energy(s)).toBe(2);
+    expect(energy(s)).toBe(4);
   });
 });
 
@@ -509,6 +509,17 @@ describe("SCRAPE", () => {
     s = play(s, "SCRAPE");
     expect(monsterHp(s)).toBe(190);
     expect(handNames(s).length).toBe(before - 1 + 5);
+  });
+
+  test("keeps a positive-cost card that is free this turn", () => {
+    let s = fightWithInHand(["SCRAPE"], { deck: ["SCRAPE", ...strikes(9)] });
+    for (const c of Object.values(s.combat!.cards)) {
+      if (c.defId === "STRIKE_BLUE") c.freeToPlayOnce = true;
+    }
+    const before = handNames(s).length;
+    s = play(s, "SCRAPE");
+    expect(handNames(s).length).toBe(before - 1 + 4);
+    expect(pileNames(s, "discard").filter((n) => n === "STRIKE_BLUE")).toHaveLength(0);
   });
 });
 

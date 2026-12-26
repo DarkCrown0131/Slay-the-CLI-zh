@@ -158,7 +158,7 @@ function unloadDiscard(ctx: EffectCtx): void {
 /** Setup: put a hand card on TOP of the draw pile; it costs 0 until played. */
 function setupMove(ctx: EffectCtx, iid: CardInstanceId): void {
   const c = ctx.combat!.cards[iid]!;
-  c.freeToPlayOnce = true; // costs 0 until played (Forethought precedent)
+  if (c.cost > 0) c.freeToPlayOnce = true; // only positive base costs become free
   moveCard(ctx, iid, "draw", "top");
 }
 

@@ -347,32 +347,4 @@ export const ironcladPowers: PowerDef[] = [
       },
     },
   },
-  {
-    // Pain's in-hand trigger. ENGINE-GAP workaround: no whileInHand onUseCard
-    // exists for card defs, so the curse applies this power when drawn; the hook
-    // live-counts Pain copies in hand (the played card sits in limbo, so "other
-    // cards" is automatic). One 1-HP loss per copy, like the game's per-card
-    // LoseHPAction (each is a separate Rupture trigger).
-    id: "PAIN",
-    name: "Pain",
-    hidden: true, // engine bookkeeping, never shown
-    kind: "debuff",
-    stacking: "none",
-    turnBased: false,
-    hooks: {
-      onUseCard: (ctx) => {
-        const hand = ctx.combat!.player.piles.hand;
-        const n = hand.filter((iid) => ctx.combat!.cards[iid]?.defId === "PAIN").length;
-        for (let i = 0; i < n; i++) {
-          ctx.queue.addToTop({ kind: "loseHp", target: ctx.owner, amount: 1 });
-        }
-      },
-      atStartOfTurnPostDraw: (ctx) => {
-        const hand = ctx.combat!.player.piles.hand;
-        if (!hand.some((iid) => ctx.combat!.cards[iid]?.defId === "PAIN")) {
-          ctx.queue.addToBottom({ kind: "removePower", target: ctx.owner, powerId: "PAIN" });
-        }
-      },
-    },
-  },
 ];

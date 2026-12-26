@@ -896,6 +896,16 @@ function runQueue(ctx) {
       return;
     const item = ctx.combat.cardQueue.shift();
     if (item) {
+      if (item.randomTarget) {
+        const queued = item.iid !== null ? ctx.combat.cards[item.iid] : undefined;
+        const queuedDef = queued ? ctx.bundle.cards.get(queued.defId) : undefined;
+        if (cardTargetsEnemy(queuedDef)) {
+          const alive = ctx.combat.monsters.filter((m) => !m.isDead && !m.isEscaped);
+          item.target = alive.length > 0 ? alive[ctx.rng("cardRandomRng").random(alive.length - 1)].idx : null;
+        } else {
+          item.target = null;
+        }
+      }
       resolveCardPlay(ctx, item);
       continue;
     }
@@ -1386,6 +1396,11 @@ function resolveCardPlay(ctx, item) {
   for (const m of combat.monsters) {
     if (!m.isDead && !m.isEscaped)
       fireHook(ctx, monster(m.idx), "onUseCard", c, item.target);
+  }
+  for (const iid of combat.player.piles.hand) {
+    const held = combat.cards[iid];
+    if (held)
+      ctx.bundle.cards.get(held.defId)?.onOtherCardPlayed?.(cardCtx(ctx, held, null, 0));
   }
   ctx.queue.addToBottom({ kind: "effect", ref: "__afterCardUsed", args: { iid: item.iid } });
   if (!item.purgeOnUse && !c.freeToPlayOnce && !item.ignoreEnergyTotal && !item.autoplayed) {
@@ -5987,8 +6002,8 @@ var curseCards = [
     values: {},
     upgradeValues: {},
     keywords: [],
-    onDrawThis: (ctx) => {
-      ctx.queue.addToBottom({ kind: "applyPower", source: PLAYER, target: PLAYER, powerId: "PAIN", amount: 1 });
+    onOtherCardPlayed: (ctx) => {
+      ctx.queue.addToTop({ kind: "loseHp", target: PLAYER, amount: 1 });
     }
   },
   {
@@ -6380,29 +6395,6 @@ var ironcladPowers = [
         }
       }
     }
-  },
-  {
-    id: "PAIN",
-    name: "Pain",
-    hidden: true,
-    kind: "debuff",
-    stacking: "none",
-    turnBased: false,
-    hooks: {
-      onUseCard: (ctx) => {
-        const hand = ctx.combat.player.piles.hand;
-        const n = hand.filter((iid) => ctx.combat.cards[iid]?.defId === "PAIN").length;
-        for (let i = 0;i < n; i++) {
-          ctx.queue.addToTop({ kind: "loseHp", target: ctx.owner, amount: 1 });
-        }
-      },
-      atStartOfTurnPostDraw: (ctx) => {
-        const hand = ctx.combat.player.piles.hand;
-        if (!hand.some((iid) => ctx.combat.cards[iid]?.defId === "PAIN")) {
-          ctx.queue.addToBottom({ kind: "removePower", target: ctx.owner, powerId: "PAIN" });
-        }
-      }
-    }
   }
 ];
 
@@ -6568,10 +6560,16 @@ function headbuttResume(ctx, args) {
 }
 function exhumeChoose(ctx) {
   const combat = ctx.combat;
+  if (combat.player.piles.hand.length >= 10)
+    return;
   const candidates = combat.player.piles.exhaust.filter((iid) => combat.cards[iid].defId !== "EXHUME");
   chooseOne(ctx, candidates, "exhaust", "Exhume: return a card to your hand", "ironclad/exhume", {}, (iid) => moveCard(ctx, iid, "hand"));
 }
 function exhumeResume(ctx, args) {
+  if (ctx.combat.player.piles.hand.length >= 10) {
+    replayTail(ctx, args);
+    return;
+  }
   moveCard(ctx, chosenIid(ctx, args), "hand");
   replayTail(ctx, args);
 }
@@ -6905,6 +6903,8 @@ function violencePull(ctx, n) {
   for (const iid of picked) {
     if (combat.player.piles.hand.length < 10)
       moveCard(ctx, iid, "hand");
+    else
+      moveCard(ctx, iid, "discard");
   }
 }
 function violenceEffect(ctx, args) {
@@ -6945,24 +6945,30 @@ function discoveryResume(ctx, args) {
   }
   replayTail2(ctx, args);
 }
+function moveSearchToHand(ctx, iid) {
+  if (ctx.combat.player.piles.hand.length < 10)
+    moveCard(ctx, iid, "hand");
+  else
+    moveCard(ctx, iid, "discard");
+}
 function secretTechniqueChoose(ctx) {
   const combat = ctx.combat;
   const skills = combat.player.piles.draw.filter((iid) => ctx.bundle.cards.get(combat.cards[iid].defId)?.type === "skill");
-  chooseOne2(ctx, skills, "draw", "Secret Technique: put a Skill into your hand", "colorless/secretTechnique", (iid) => moveCard(ctx, iid, "hand"));
+  chooseOne2(ctx, skills, "draw", "Secret Technique: put a Skill into your hand", "colorless/secretTechnique", (iid) => moveSearchToHand(ctx, iid));
 }
 function secretTechniqueResume(ctx, args) {
   for (const iid of chosenIids(ctx, args))
-    moveCard(ctx, iid, "hand");
+    moveSearchToHand(ctx, iid);
   replayTail2(ctx, args);
 }
 function secretWeaponChoose(ctx) {
   const combat = ctx.combat;
   const attacks = combat.player.piles.draw.filter((iid) => ctx.bundle.cards.get(combat.cards[iid].defId)?.type === "attack");
-  chooseOne2(ctx, attacks, "draw", "Secret Weapon: put an Attack into your hand", "colorless/secretWeapon", (iid) => moveCard(ctx, iid, "hand"));
+  chooseOne2(ctx, attacks, "draw", "Secret Weapon: put an Attack into your hand", "colorless/secretWeapon", (iid) => moveSearchToHand(ctx, iid));
 }
 function secretWeaponResume(ctx, args) {
   for (const iid of chosenIids(ctx, args))
-    moveCard(ctx, iid, "hand");
+    moveSearchToHand(ctx, iid);
   replayTail2(ctx, args);
 }
 function putOnDrawTopChoose(ctx) {
@@ -7007,7 +7013,8 @@ function forethoughtChoose(ctx, args) {
 }
 function forethoughtMove(ctx, iid) {
   const c = ctx.combat.cards[iid];
-  c.freeToPlayOnce = true;
+  if (c.cost > 0)
+    c.freeToPlayOnce = true;
   moveCard(ctx, iid, "draw", "bottom");
 }
 function forethoughtResume(ctx, args) {
@@ -7543,6 +7550,7 @@ var colorlessRares = [
     upgradeValues: {},
     keywords: ["exhaust"],
     upgradeKeywords: [],
+    canUse: (ctx) => ctx.combat.player.piles.draw.some((iid) => ctx.bundle.cards.get(ctx.combat.cards[iid].defId)?.type === "skill"),
     onPlay: (ctx) => {
       ctx.queue.addToBottom({ kind: "effect", ref: "colorless/secretTechniqueChoose" });
     }
@@ -7559,6 +7567,7 @@ var colorlessRares = [
     upgradeValues: {},
     keywords: ["exhaust"],
     upgradeKeywords: [],
+    canUse: (ctx) => ctx.combat.player.piles.draw.some((iid) => ctx.bundle.cards.get(ctx.combat.cards[iid].defId)?.type === "attack"),
     onPlay: (ctx) => {
       ctx.queue.addToBottom({ kind: "effect", ref: "colorless/secretWeaponChoose" });
     }
@@ -9951,7 +9960,8 @@ function unloadDiscard(ctx) {
 }
 function setupMove(ctx, iid) {
   const c = ctx.combat.cards[iid];
-  c.freeToPlayOnce = true;
+  if (c.cost > 0)
+    c.freeToPlayOnce = true;
   moveCard(ctx, iid, "draw", "top");
 }
 function setupChoose(ctx) {
@@ -11752,7 +11762,19 @@ function costAsEnergy(ctx, iid) {
   const c = ctx.combat.cards[iid];
   if (!c)
     return 0;
-  return Math.max(0, effectiveCost(ctx, c));
+  if (c.cost === -1)
+    return ctx.combat.player.energy;
+  return Math.max(0, c.costForTurn);
+}
+function moveDrawSearchToHand(ctx, iid) {
+  if (ctx.combat.player.piles.hand.length < 10)
+    moveCard(ctx, iid, "hand");
+  else
+    moveCard(ctx, iid, "discard");
+}
+function moveDiscardSearchToHand(ctx, iid) {
+  if (ctx.combat.player.piles.hand.length < 10)
+    moveCard(ctx, iid, "hand");
 }
 function channelEffect(ctx, args) {
   const { orbId, n } = args;
@@ -11860,7 +11882,7 @@ function scrape(ctx, args) {
   const drawn = hand.slice(before);
   for (const iid of drawn) {
     const c = ctx.combat.cards[iid];
-    if (effectiveCost(ctx, c) !== 0) {
+    if (effectiveCost(ctx, c) !== 0 && !c.freeToPlayOnce) {
       ctx.queue.addToBottom({ kind: "discard", sel: { kind: "iid", iid }, manual: true });
     }
   }
@@ -11879,7 +11901,7 @@ function allForOne(ctx) {
     if (combat.player.piles.hand.length >= 10)
       return;
     const c = combat.cards[iid];
-    if (effectiveCost(ctx, c) === 0)
+    if (c.cost === 0 || c.freeToPlayOnce)
       moveCard(ctx, iid, "hand");
   }
 }
@@ -11923,20 +11945,20 @@ function addRandomCard(ctx, args) {
 function seekChoose(ctx, args) {
   const { n } = args;
   const draw = [...ctx.combat.player.piles.draw];
-  chooseCards(ctx, draw, "draw", n, "Seek: put a card into your hand", "defect/seek", {}, (iid) => moveCard(ctx, iid, "hand"));
+  chooseCards(ctx, draw, "draw", n, "Seek: put a card into your hand", "defect/seek", {}, (iid) => moveDrawSearchToHand(ctx, iid));
 }
 function seekResume(ctx, args) {
   for (const iid of chosenIids3(ctx, args))
-    moveCard(ctx, iid, "hand");
+    moveDrawSearchToHand(ctx, iid);
   replayTail4(ctx, args);
 }
 function hologramChoose(ctx) {
   const discard = [...ctx.combat.player.piles.discard];
-  chooseCards(ctx, discard, "discard", 1, "Hologram: put a card into your hand", "defect/hologram", {}, (iid) => moveCard(ctx, iid, "hand"));
+  chooseCards(ctx, discard, "discard", 1, "Hologram: put a card into your hand", "defect/hologram", {}, (iid) => moveDiscardSearchToHand(ctx, iid));
 }
 function hologramResume(ctx, args) {
   for (const iid of chosenIids3(ctx, args))
-    moveCard(ctx, iid, "hand");
+    moveDiscardSearchToHand(ctx, iid);
   replayTail4(ctx, args);
 }
 function recycleChoose(ctx) {
@@ -13165,8 +13187,16 @@ function meditateChoose(ctx, args) {
     return;
   const take = Math.min(n, discard.length);
   if (discard.length <= take) {
-    for (const iid of discard)
-      meditateTake(ctx, iid);
+    for (const iid of discard) {
+      const c = ctx.combat.cards[iid];
+      if (c)
+        c.retainOnce = true;
+    }
+    for (const iid of discard) {
+      if (ctx.combat.player.piles.hand.length >= 10)
+        break;
+      moveCard(ctx, iid, "hand");
+    }
     return;
   }
   pauseChoice3(ctx, { kind: "cards", pile: "discard", iids: discard, min: take, max: take, canCancel: false, reason: "Meditate: put cards into your hand" }, "watcher/meditate", { iids: discard });
@@ -13199,24 +13229,23 @@ function omnisciencePlay(ctx, iid) {
   const c = combat.cards[iid];
   if (!c)
     return;
-  const def = ctx.bundle.cards.get(c.defId);
-  const needsTarget = cardTargetsEnemy(def);
-  const target = needsTarget ? randomAliveIdx5(ctx) : null;
-  if (needsTarget && target === null)
-    return;
-  const mk = (exhaustOnUse) => ({
-    iid,
-    target,
+  const copyIid = combat.nextCardInstanceId++;
+  combat.cards[copyIid] = { ...c, iid: copyIid, masterIdx: null };
+  moveCard(ctx, iid, "limbo");
+  const mk = (playIid, purgeOnUse, exhaustOnUse) => ({
+    iid: playIid,
+    target: null,
     energyOnUse: combat.player.energy,
     ignoreEnergyTotal: true,
     regardlessOfCost: true,
-    purgeOnUse: false,
+    purgeOnUse,
     exhaustOnUse,
     autoplayed: true,
-    via: "OMNISCIENCE"
+    via: "OMNISCIENCE",
+    randomTarget: true
   });
-  combat.cardQueue.unshift(mk(true));
-  combat.cardQueue.unshift(mk(false));
+  combat.cardQueue.unshift(mk(copyIid, true, false));
+  combat.cardQueue.unshift(mk(iid, false, true));
 }
 function omniscienceResume(ctx, args) {
   const [iid] = chosenIids4(ctx, args);
@@ -19129,7 +19158,12 @@ function pickupRewards(ctx) {
   if (room?.kind === "rewards")
     return room.entries;
   const entries = [];
-  ctx.run.room = { kind: "rewards", entries, source: "relic" };
+  ctx.run.room = {
+    kind: "rewards",
+    entries,
+    source: "relic",
+    ...room?.kind === "shop" ? { back: room } : {}
+  };
   return entries;
 }
 function transformableIndices(ctx) {
@@ -20638,7 +20672,8 @@ var shopRelics = [
     name: "Orrery",
     tier: "shop",
     pool: "shared",
-    hooks: { onEquip: orreryPickup }
+    hooks: {},
+    onEquip: orreryPickup
   },
   {
     id: "PRISMATIC_SHARD",
@@ -44718,7 +44753,7 @@ function sharedMonsterTier(ids, maxW, maxH) {
 // package.json
 var package_default = {
   name: "slay-the-cli-zh",
-  version: "0.12.9",
+  version: "0.12.10",
   private: true,
   type: "module",
   scripts: {
@@ -52257,12 +52292,17 @@ function makeList(all, page, focusI = null) {
   }));
   return { items, page: p, pages, total: all.length, focusI: fI };
 }
-function instCostLabel(card2) {
+function liveInstCost(g, bundle, card2) {
+  if (card2.cost < 0)
+    return card2.cost;
+  return g.combat ? effectiveCost({ bundle, run: g.run, combat: g.combat }, card2) : card2.costForTurn;
+}
+function instCostLabel(card2, cost = card2.costForTurn) {
   if (card2.cost === -1)
     return "X";
   if (card2.cost === -2)
     return "-";
-  return String(card2.costForTurn);
+  return String(cost);
 }
 function masterCostLabel(cost) {
   return costText(cost);
@@ -52429,7 +52469,7 @@ function powerChips(bundle, powers) {
 function relicAbbrev(name) {
   return name;
 }
-function isPlayable(bundle, card2, energy, relics) {
+function isPlayable(bundle, card2, energy, relics, cost = card2.costForTurn) {
   if (card2.cost === -2) {
     const type = bundle.cards.get(card2.defId)?.type;
     if (type === "curse" && relics.some((r) => r.defId === "BLUE_CANDLE"))
@@ -52442,7 +52482,7 @@ function isPlayable(bundle, card2, energy, relics) {
     return true;
   if (card2.freeToPlayOnce)
     return true;
-  return energy >= card2.costForTurn;
+  return energy >= cost;
 }
 function firstRulesLine(defId, upgrades) {
   const t = cardRulesText(defId, upgrades);
@@ -52623,14 +52663,15 @@ function buildCombat(g, ui2, bundle, screenFocus) {
   const hand = c.player.piles.hand.map((iid, i) => {
     const card2 = c.cards[iid];
     const def = bundle.cards.get(card2.defId);
+    const cost = liveInstCost(g, bundle, card2);
     return {
       key: keyFor(i),
       name: toAscii(cardName2(bundle, card2.defId, card2.upgrades)),
-      cost: instCostLabel(card2),
+      cost: instCostLabel(card2, cost),
       type: def?.type ?? "?",
       rarity: def?.rarity ?? "?",
       targeted: cardTargetsEnemy(def),
-      playable: isPlayable(bundle, card2, p.energy, g.run.relics),
+      playable: isPlayable(bundle, card2, p.energy, g.run.relics, cost),
       rules: cardRulesText(card2.defId, card2.upgrades).split(`
 `).filter((l) => l.trim().length > 0).map(toAscii),
       preview: handPreview(def, card2.upgrades, previews[i] ?? null)
@@ -53129,7 +53170,7 @@ function buildChoiceOverlay(g, pending, ui2, focusI, bundle) {
         label = mc ? `${cardName2(bundle, mc.defId, mc.upgrades)} (${def ? masterCostLabel(masterCardCost(def, mc.upgrades)) : "?"})` : `deck #${iid}`;
       } else {
         const card2 = g.combat?.cards[iid];
-        label = card2 ? `${cardName2(bundle, card2.defId, card2.upgrades)} (${instCostLabel(card2)})` : `card #${iid}`;
+        label = card2 ? `${cardName2(bundle, card2.defId, card2.upgrades)} (${instCostLabel(card2, liveInstCost(g, bundle, card2))})` : `card #${iid}`;
       }
       if (req.kind === "scry" && i === 0)
         label += "  (top of draw)";
@@ -53189,7 +53230,7 @@ function inspectables(g, source, bundle) {
         return [];
       return c.player.piles.hand.flatMap((iid, at) => {
         const card2 = c.cards[iid];
-        return card2 ? [{ kind: "card", at, enter: null, defId: card2.defId, upgrades: card2.upgrades, cost: instCostLabel(card2) }] : [];
+        return card2 ? [{ kind: "card", at, enter: null, defId: card2.defId, upgrades: card2.upgrades, cost: instCostLabel(card2, liveInstCost(g, bundle, card2)) }] : [];
       });
     }
     case "deck":
@@ -53201,7 +53242,7 @@ function inspectables(g, source, bundle) {
         enter: null,
         defId: card2.defId,
         upgrades: card2.upgrades,
-        cost: instCostLabel(card2)
+        cost: instCostLabel(card2, liveInstCost(g, bundle, card2))
       }));
     case "relics":
       return g.run.relics.map((r, at) => ({ kind: "relic", at, enter: null, defId: r.defId }));
@@ -53266,7 +53307,7 @@ function inspectables(g, source, bundle) {
           return mc ? [masterCard(bundle, mc.defId, mc.upgrades, at)] : [];
         }
         const card2 = c.cards[iid];
-        return card2 ? [{ kind: "card", at, enter: null, defId: card2.defId, upgrades: card2.upgrades, cost: instCostLabel(card2) }] : [];
+        return card2 ? [{ kind: "card", at, enter: null, defId: card2.defId, upgrades: card2.upgrades, cost: instCostLabel(card2, liveInstCost(g, bundle, card2)) }] : [];
       });
     }
   }
@@ -53616,7 +53657,7 @@ function buildOverlay(g, top, ui2, focusI, bundle) {
         const def = card2 ? bundle.cards.get(card2.defId) : undefined;
         return {
           name: card2 ? cardName2(bundle, card2.defId, card2.upgrades) : `#${iid}`,
-          cost: card2 ? instCostLabel(card2) : "?",
+          cost: card2 ? instCostLabel(card2, liveInstCost(g, bundle, card2)) : "?",
           type: def?.type ?? "?"
         };
       });
@@ -54039,7 +54080,7 @@ function combatFocus(g, ui2, bundle, accent) {
     return {
       count,
       idx,
-      tooltip: tipCard(bundle, card2.defId, card2.upgrades, instCostLabel(card2)),
+      tooltip: tipCard(bundle, card2.defId, card2.upgrades, instCostLabel(card2, liveInstCost(g, bundle, card2))),
       inspect: inspectAt(g, { of: "hand" }, bundle, k)
     };
   }
@@ -54166,7 +54207,7 @@ function choiceFocus(g, pending, overlay, bundle, accent) {
   const card2 = g.combat.cards[iid];
   if (!card2)
     return { count, idx, tooltip: tipChoiceItem(overlay.list, idx, accent) };
-  return { count, idx, tooltip: tipCard(bundle, card2.defId, card2.upgrades, instCostLabel(card2)), inspect };
+  return { count, idx, tooltip: tipCard(bundle, card2.defId, card2.upgrades, instCostLabel(card2, liveInstCost(g, bundle, card2))), inspect };
 }
 function overlayFocus(g, top, overlay, bundle, accent) {
   if (overlay.kind !== "list")
@@ -54207,7 +54248,7 @@ function overlayFocus(g, top, overlay, bundle, accent) {
       return {
         count,
         idx,
-        tooltip: tipCard(bundle, e.card.defId, e.card.upgrades, instCostLabel(e.card)),
+        tooltip: tipCard(bundle, e.card.defId, e.card.upgrades, instCostLabel(e.card, liveInstCost(g, bundle, e.card))),
         inspect: inspectAt(g, { of: "pile", pile: top.pile }, bundle, idx)
       };
     }
@@ -65902,5 +65943,5 @@ app.then(() => {
   }, 120);
 });
 
-//# debugId=593910576529E9E964756E2164756E21
-//# sourceMappingURL=chunk-zx38dagd.js.map
+//# debugId=6B28ABA3E93C532C64756E2164756E21
+//# sourceMappingURL=chunk-6zba5k0v.js.map

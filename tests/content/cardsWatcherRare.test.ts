@@ -7,6 +7,7 @@ import {
   play,
   endTurn,
   choose,
+  choiceIndexOf,
   stance,
   energy,
   mantra,
@@ -254,6 +255,15 @@ describe("MASTER_REALITY", () => {
 });
 
 describe("OMNISCIENCE", () => {
+  const moveFromHandToDraw = (s: Parameters<typeof play>[0], defId: string): void => {
+    const hand = s.combat!.player.piles.hand;
+    const idx = hand.findIndex((iid) => s.combat!.cards[iid]!.defId === defId);
+    if (idx !== -1) {
+      const [iid] = hand.splice(idx, 1);
+      s.combat!.player.piles.draw.push(iid!);
+    }
+  };
+
   test("plays a chosen draw-pile card twice, exhausting it (and itself)", () => {
     let s = fightWithInHand(["OMNISCIENCE", "MIRACLE"], { deck: ["OMNISCIENCE", "MIRACLE", ...strikes(5)] });
     s = play(s, "MIRACLE"); // energy 4
@@ -271,6 +281,31 @@ describe("OMNISCIENCE", () => {
     s = play(s, "OMNISCIENCE");
     expect(s.pending).toBeNull(); // one card in draw: auto-played twice
     expect(monsterHp(s)).toBe(200 - 12);
+  });
+
+  test("replays a copy, so a chosen Power resolves twice", () => {
+    let s = fightWithInHand(["OMNISCIENCE", "MIRACLE"], {
+      deck: ["OMNISCIENCE", "MIRACLE", "RUSHDOWN", ...strikes(5)],
+    });
+    moveFromHandToDraw(s, "RUSHDOWN");
+    s = play(s, "MIRACLE");
+    s = play(s, "OMNISCIENCE");
+    s = choose(s, [choiceIndexOf(s, "RUSHDOWN")]);
+    expect(playerPower(s, "RUSHDOWN")).toBe(4);
+    expect(Object.values(s.combat!.cards).filter((c) => c.defId === "RUSHDOWN")).toHaveLength(0);
+  });
+
+  test("rerolls the target for the second play after the first kills an enemy", () => {
+    let s = fightWithInHand(["OMNISCIENCE", "MIRACLE"], {
+      deck: ["OMNISCIENCE", "MIRACLE", "ERUPTION", ...strikes(5)],
+      monsters: ["T_WFRAIL", "T_WFRAIL"],
+    });
+    moveFromHandToDraw(s, "ERUPTION");
+    s = play(s, "MIRACLE");
+    s = play(s, "OMNISCIENCE");
+    s = choose(s, [choiceIndexOf(s, "ERUPTION")]);
+    expect(monsterHp(s, 0)).toBe(0);
+    expect(monsterHp(s, 1)).toBe(0);
   });
 });
 

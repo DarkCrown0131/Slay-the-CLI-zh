@@ -15,7 +15,7 @@
   2. 浏览器版：同一套游戏代码跑在 xterm.js 上，静态站点可直接玩。
   3. 亮/暗主题切换（白底为默认），选择会被记住。
   4. 存档导出/导入（网页工具栏），与终端版存档格式相同。
-- 版本：`package.json` 的 `version`（当前 `0.12.9`）是唯一版本号，标题页和
+- 版本：`package.json` 的 `version`（当前 `0.12.10`）是唯一版本号，标题页和
   README 会打印它。汉化与网页版属于玩家可见改动，bump 按 `AGENTS.md` 第 9 节走。
 - 技术栈：Bun + TypeScript，`dependencies` 保持为空（零运行时依赖），
   devDependency 用于类型检查、Node 启动入口（`tsx`）与浏览器版打包（xterm.js）。
@@ -159,6 +159,25 @@ bun run fuzz               # 引擎改动后跑
   两个等宽、等高的动作框：“再来一局”下写“同样的英雄，下一个种子”，
   “主菜单”下写“返回主菜单”。多页时用 `n/b` 或方向键翻页，`Tab`、`1/2`
   与 `Enter` 始终对应底部两个动作。
+
+### 牌堆移动、费用显示与相关遗物修复
+
+- 手牌、选牌、检视和牌堆浮层的费用改用 `effectiveCost`，与引擎实际扣费一致。
+  Corruption（腐化）让技能牌显示为 0 费，并且 0 能量时也可打出。
+- Pain（疼痛）改由 `CardDef.onOtherCardPlayed` 驱动：它在手时，每打出一张别的牌
+  就失去 1 点生命；通过 Hologram 等方式进入手牌后立即生效，离开手牌后立即失效。
+  原先以隐藏能力模拟的做法已删除。
+- 满手时：Seek、Secret Technique、Secret Weapon 和 Violence 的溢出牌进入弃牌堆；
+  Hologram 与 Exhume 不移动牌。Seek 和 Violence 保持原版的随机取牌。
+  Exhume 手牌已满时不打开选择；在手牌不满时，经腐化降为 0 费的技能仍可正常取回。
+- Setup 和 Forethought 只让基础费用大于 0 的牌获得 `freeToPlayOnce`。
+  Recycle 对 X 费牌返还当前能量；Scrape 保留当回合 0 费或免费的抽到牌；
+  All for One 只取基础 0 费或免费的牌，不取仅因腐化降为 0 费的技能。
+- Omniscience（全知）先打出并消耗选中的原牌，再用 `purgeOnUse` 复制牌打第二次；
+  敌人目标在每段自动出牌真正结算时重新随机。Mayhem 自动打出的顶牌不再被错误消耗，
+  Havoc 仍会消耗；Meditate 自动取回整叠弃牌前先按原版标记 Retain。
+- Orrery（星系仪）的拾取回调从嵌套的 `hooks` 移到顶层 `onEquip`，拾取后奖励页
+  返回时保留原来的商店状态。
 
 ## 6. 14 件遗物接线（已完成）
 

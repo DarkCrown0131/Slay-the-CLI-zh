@@ -234,6 +234,7 @@ function headbuttResume(ctx: EffectCtx, args: unknown): void {
 /** Exhume: return an exhausted card (never another Exhume) to your hand. */
 function exhumeChoose(ctx: EffectCtx): void {
   const combat = ctx.combat!;
+  if (combat.player.piles.hand.length >= 10) return;
   const candidates = combat.player.piles.exhaust.filter((iid) => combat.cards[iid]!.defId !== "EXHUME");
   chooseOne(ctx, candidates, "exhaust", "Exhume: return a card to your hand", "ironclad/exhume", {}, (iid) =>
     moveCard(ctx, iid, "hand"),
@@ -241,6 +242,10 @@ function exhumeChoose(ctx: EffectCtx): void {
 }
 
 function exhumeResume(ctx: EffectCtx, args: unknown): void {
+  if (ctx.combat!.player.piles.hand.length >= 10) {
+    replayTail(ctx, args);
+    return;
+  }
   moveCard(ctx, chosenIid(ctx, args), "hand");
   replayTail(ctx, args);
 }

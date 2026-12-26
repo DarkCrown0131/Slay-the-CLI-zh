@@ -133,10 +133,9 @@ export const curseCards: CardDef[] = [
     values: {},
     upgradeValues: {},
     keywords: [],
-    // "While in hand, lose 1 HP when other cards are played" - via the PAIN
-    // helper power (see powers/ironclad.ts), applied on draw
-    onDrawThis: (ctx) => {
-      ctx.queue.addToBottom({ kind: "applyPower", source: PLAYER, target: PLAYER, powerId: "PAIN", amount: 1 });
+    // "While in hand, lose 1 HP when other cards are played."
+    onOtherCardPlayed: (ctx) => {
+      ctx.queue.addToTop({ kind: "loseHp", target: PLAYER, amount: 1 });
     },
   },
   {

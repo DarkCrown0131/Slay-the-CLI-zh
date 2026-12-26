@@ -351,6 +351,8 @@ export function violencePull(ctx: EffectCtx, n: number): void {
   }
   for (const iid of picked) {
     if (combat.player.piles.hand.length < 10) moveCard(ctx, iid, "hand");
+    // DrawPileToHandAction sends a card to the discard pile when the hand is full.
+    else moveCard(ctx, iid, "discard");
   }
 }
 
@@ -403,18 +405,23 @@ function discoveryResume(ctx: EffectCtx, args: unknown): void {
 }
 
 /** Secret Technique: put a Skill from the draw pile into your hand. */
+function moveSearchToHand(ctx: EffectCtx, iid: CardInstanceId): void {
+  if (ctx.combat!.player.piles.hand.length < 10) moveCard(ctx, iid, "hand");
+  else moveCard(ctx, iid, "discard");
+}
+
 function secretTechniqueChoose(ctx: EffectCtx): void {
   const combat = ctx.combat!;
   const skills = combat.player.piles.draw.filter(
     (iid) => ctx.bundle.cards.get(combat.cards[iid]!.defId)?.type === "skill",
   );
   chooseOne(ctx, skills, "draw", "Secret Technique: put a Skill into your hand", "colorless/secretTechnique", (iid) =>
-    moveCard(ctx, iid, "hand"),
+    moveSearchToHand(ctx, iid),
   );
 }
 
 function secretTechniqueResume(ctx: EffectCtx, args: unknown): void {
-  for (const iid of chosenIids(ctx, args)) moveCard(ctx, iid, "hand");
+  for (const iid of chosenIids(ctx, args)) moveSearchToHand(ctx, iid);
   replayTail(ctx, args);
 }
 
@@ -425,12 +432,12 @@ function secretWeaponChoose(ctx: EffectCtx): void {
     (iid) => ctx.bundle.cards.get(combat.cards[iid]!.defId)?.type === "attack",
   );
   chooseOne(ctx, attacks, "draw", "Secret Weapon: put an Attack into your hand", "colorless/secretWeapon", (iid) =>
-    moveCard(ctx, iid, "hand"),
+    moveSearchToHand(ctx, iid),
   );
 }
 
 function secretWeaponResume(ctx: EffectCtx, args: unknown): void {
-  for (const iid of chosenIids(ctx, args)) moveCard(ctx, iid, "hand");
+  for (const iid of chosenIids(ctx, args)) moveSearchToHand(ctx, iid);
   replayTail(ctx, args);
 }
 
@@ -495,7 +502,7 @@ function forethoughtChoose(ctx: EffectCtx, args: unknown): void {
 
 function forethoughtMove(ctx: EffectCtx, iid: CardInstanceId): void {
   const c = ctx.combat!.cards[iid]!;
-  c.freeToPlayOnce = true; // costs 0 until played
+  if (c.cost > 0) c.freeToPlayOnce = true; // only positive base costs become free
   moveCard(ctx, iid, "draw", "bottom");
 }
 

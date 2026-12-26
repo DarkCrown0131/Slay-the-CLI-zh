@@ -236,7 +236,8 @@ export const shopRelics: RelicDef[] = [
     name: "Orrery",
     tier: "shop",
     pool: "shared",
-    hooks: { onEquip: orreryPickup },
+    hooks: {},
+    onEquip: orreryPickup,
   },
   {
     // "Combat reward screens now contain Colorless cards and cards from other colors." RUN-LAYER: the reward roll reads it.

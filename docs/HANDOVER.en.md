@@ -23,7 +23,7 @@ still missing.
      remembered.
   4. Save export/import (web toolbar), in the same save format as the terminal
      version.
-- Version: `version` in `package.json` (currently `0.12.9`) is the only version
+- Version: `version` in `package.json` (currently `0.12.10`) is the only version
   number; the title screen and README print it. Chinese localization and the
   browser build are player-visible changes, so bump according to section 9 of
   `AGENTS.md`.
@@ -203,6 +203,33 @@ bun run fuzz               # run after engine changes
   bottom: "play again" explains "same hero, next seed", and "main menu" explains
   "return to the main menu". With multiple pages, `n/b` or the arrow keys page
   through the scores, while `Tab`, `1/2` and `Enter` always operate the actions.
+
+### Pile Movement, Cost Display and Related Relic Fixes
+
+- Costs shown in hand, card choices, inspection and pile overlays now use
+  `effectiveCost`, matching what the engine actually charges. Corruption makes
+  Skill cards display as costing 0 and playable at 0 energy.
+- Pain (疼痛) now uses `CardDef.onOtherCardPlayed`: while it is in hand, every
+  other card played costs 1 HP. It works as soon as Pain enters the hand through
+  Hologram or another non-draw move and stops as soon as it leaves. The old
+  hidden-power workaround has been removed.
+- When the hand is full, excess cards from Seek, Secret Technique, Secret Weapon
+  and Violence go to the discard pile; Hologram and Exhume move nothing. Seek and
+  Violence keep the original random selection. Exhume opens no choice at a full
+  hand, while a Skill discounted to 0 by Corruption can still be recovered when
+  there is room.
+- Setup and Forethought grant `freeToPlayOnce` only to cards whose base cost is
+  greater than 0. Recycle refunds current energy for X-cost cards; Scrape keeps
+  drawn cards that cost 0 this turn or are free; All for One takes only base
+  0-cost or free cards, never a Skill that only costs 0 because of Corruption.
+- Omniscience plays and Exhausts the selected original card, then plays a
+  `purgeOnUse` copy a second time. Enemy targets are rerolled when each queued
+  play actually resolves. Mayhem no longer Exhausts a card it auto-plays while
+  Havoc still does; Meditate marks Retain before moving a whole discard pile, as
+  in the original game.
+- Orrery (星系仪) now has its pickup callback on the top-level `onEquip` field
+  instead of nested `hooks`. Returning from its reward screen restores the shop
+  state it replaced.
 
 ## 6. Wiring the 14 Relics (Complete)
 

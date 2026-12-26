@@ -45,7 +45,12 @@ function pickupRewards(ctx: EffectCtx): RewardEntry[] {
   const room = ctx.run.room;
   if (room?.kind === "rewards") return room.entries;
   const entries: RewardEntry[] = [];
-  ctx.run.room = { kind: "rewards", entries, source: "relic" };
+  ctx.run.room = {
+    kind: "rewards",
+    entries,
+    source: "relic",
+    ...(room?.kind === "shop" ? { back: room } : {}),
+  };
   return entries;
 }
 

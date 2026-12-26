@@ -95,6 +95,8 @@ export interface CardDef {
   dynamicCost?: (ctx: EffectCtx, card: CardInstance) => number;
   // self-triggers
   onDrawThis?: CardEffectFn;
+  /** While this card is in hand, fires when another card is played. */
+  onOtherCardPlayed?: CardEffectFn;
   onExhaustThis?: CardEffectFn;
   onManualDiscardThis?: CardEffectFn;
   onEndOfTurnInHand?: CardEffectFn; // Burn/Decay/Doubt/Shame/Regret

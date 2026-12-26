@@ -9,6 +9,8 @@ import { createRun, advance, type GameState } from "../../src/engine/game";
 import { buildBaseContentBundle } from "../../src/content/index";
 import type { CharacterId } from "../../src/engine/core/ids";
 import type { RewardEntry } from "../../src/engine/run/runState";
+import { generateShop } from "../../src/engine/run/shop";
+import { makeTestCtx } from "../run/runCtx";
 
 const bundle = buildBaseContentBundle();
 
@@ -74,6 +76,43 @@ describe("Empty Cage", () => {
     const s = takeBossRelic("PICK3", "EMPTY_CAGE", { mutate: (g) => (g.run.deck = []) });
     expect(s.pending).toBeNull();
     expect(s.run.relics.map((r) => r.defId)).toContain("EMPTY_CAGE");
+  });
+});
+
+describe("Orrery", () => {
+  test("fires on pickup and opens five separate three-card rewards", () => {
+    const s = takeBossRelic("ORRERY1", "ORRERY");
+    expect(s.run.relics.some((r) => r.defId === "ORRERY")).toBe(true);
+    const cards = rewardsOf(s).filter((e) => e.kind === "card");
+    expect(cards).toHaveLength(15);
+    expect(new Set(cards.map((e) => e.group)).size).toBe(5);
+    for (const group of new Set(cards.map((e) => e.group))) {
+      expect(cards.filter((e) => e.group === group)).toHaveLength(3);
+    }
+  });
+
+  test("a shop purchase opens its rewards over the shop and leaving returns there", () => {
+    const s = createRun({ seed: "ORRERYSHOP", bundle, character: "IRONCLAD" });
+    const { ctx, saveRng } = makeTestCtx(s, bundle);
+    ctx.run.room = { kind: "shop", shop: generateShop(ctx) };
+    saveRng();
+    const room = s.run.room!;
+    if (room.kind !== "shop") throw new Error("expected a shop");
+    const slot = room.shop.relics[0]!;
+    slot.id = "ORRERY";
+    slot.price = 1;
+    slot.sold = false;
+    s.run.gold = 50;
+
+    let out = advance(s, { cmd: "shopBuy", kind: "relic", idx: 0 }, bundle);
+    expect(out.run.room!.kind).toBe("rewards");
+    expect(rewardsOf(out).filter((e) => e.kind === "card")).toHaveLength(15);
+
+    out = advance(out, { cmd: "skipRewards" }, bundle);
+    expect(out.run.room!.kind).toBe("shop");
+    if (out.run.room!.kind !== "shop") throw new Error("did not return to the shop");
+    expect(out.run.room!.shop.cards).toHaveLength(room.shop.cards.length);
+    expect(out.run.room!.shop.relics[0]!.sold).toBe(true);
   });
 });
 

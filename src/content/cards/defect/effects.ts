@@ -83,11 +83,25 @@ function replayTail(ctx: EffectCtx, args: unknown): void {
   for (const a of (args as ResumeArgs).__tail ?? []) ctx.queue.addToBottom(a);
 }
 
-/** Recycle's energy value: current cost; X-cost and unplayable count as 0. */
+/** Recycle's energy value: cost for this turn; an X-cost card refunds the current energy. */
 function costAsEnergy(ctx: EffectCtx, iid: CardInstanceId): number {
   const c = ctx.combat!.cards[iid];
   if (!c) return 0;
-  return Math.max(0, effectiveCost(ctx, c));
+  // RecycleAction pays the current energy for an X-cost card, otherwise its
+  // cost for this turn (not dynamic or power-modified cost).
+  if (c.cost === -1) return ctx.combat!.player.energy;
+  return Math.max(0, c.costForTurn);
+}
+
+/** Draw-pile search goes to hand; overflow goes to discard, like the game. */
+function moveDrawSearchToHand(ctx: EffectCtx, iid: CardInstanceId): void {
+  if (ctx.combat!.player.piles.hand.length < 10) moveCard(ctx, iid, "hand");
+  else moveCard(ctx, iid, "discard");
+}
+
+/** Discard-pile retrieval only moves when the hand has room. */
+function moveDiscardSearchToHand(ctx: EffectCtx, iid: CardInstanceId): void {
+  if (ctx.combat!.player.piles.hand.length < 10) moveCard(ctx, iid, "hand");
 }
 
 // ------------------------------------------------------------------------------
@@ -222,7 +236,7 @@ function scrape(ctx: EffectCtx, args: unknown): void {
   const drawn = hand.slice(before); // drawCards appends to the end of the hand
   for (const iid of drawn) {
     const c = ctx.combat!.cards[iid]!;
-    if (effectiveCost(ctx, c) !== 0) {
+    if (effectiveCost(ctx, c) !== 0 && !c.freeToPlayOnce) {
       ctx.queue.addToBottom({ kind: "discard", sel: { kind: "iid", iid }, manual: true });
     }
   }
@@ -242,13 +256,13 @@ function reboot(ctx: EffectCtx, args: unknown): void {
   drawCards(ctx, draw);
 }
 
-/** All for One: every current-cost-0 card in the discard pile to hand (up to 10). */
+/** All for One: every base-cost-0 or free card in the discard pile to hand. */
 function allForOne(ctx: EffectCtx): void {
   const combat = ctx.combat!;
   for (const iid of [...combat.player.piles.discard]) {
     if (combat.player.piles.hand.length >= 10) return;
     const c = combat.cards[iid]!;
-    if (effectiveCost(ctx, c) === 0) moveCard(ctx, iid, "hand");
+    if (c.cost === 0 || c.freeToPlayOnce) moveCard(ctx, iid, "hand");
   }
 }
 
@@ -313,12 +327,12 @@ function seekChoose(ctx: EffectCtx, args: unknown): void {
   const { n } = args as { n: number };
   const draw = [...ctx.combat!.player.piles.draw];
   chooseCards(ctx, draw, "draw", n, "Seek: put a card into your hand", "defect/seek", {}, (iid) =>
-    moveCard(ctx, iid, "hand"),
+    moveDrawSearchToHand(ctx, iid),
   );
 }
 
 function seekResume(ctx: EffectCtx, args: unknown): void {
-  for (const iid of chosenIids(ctx, args)) moveCard(ctx, iid, "hand");
+  for (const iid of chosenIids(ctx, args)) moveDrawSearchToHand(ctx, iid);
   replayTail(ctx, args);
 }
 
@@ -326,12 +340,12 @@ function seekResume(ctx: EffectCtx, args: unknown): void {
 function hologramChoose(ctx: EffectCtx): void {
   const discard = [...ctx.combat!.player.piles.discard];
   chooseCards(ctx, discard, "discard", 1, "Hologram: put a card into your hand", "defect/hologram", {}, (iid) =>
-    moveCard(ctx, iid, "hand"),
+    moveDiscardSearchToHand(ctx, iid),
   );
 }
 
 function hologramResume(ctx: EffectCtx, args: unknown): void {
-  for (const iid of chosenIids(ctx, args)) moveCard(ctx, iid, "hand");
+  for (const iid of chosenIids(ctx, args)) moveDiscardSearchToHand(ctx, iid);
   replayTail(ctx, args);
 }
 

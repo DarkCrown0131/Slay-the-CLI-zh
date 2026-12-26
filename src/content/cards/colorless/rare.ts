@@ -154,6 +154,9 @@ export const colorlessRares: CardDef[] = [
     upgradeValues: {},
     keywords: ["exhaust"],
     upgradeKeywords: [], // upgraded Secret Technique no longer Exhausts
+    canUse: (ctx) => ctx.combat!.player.piles.draw.some(
+      (iid) => ctx.bundle.cards.get(ctx.combat!.cards[iid]!.defId)?.type === "skill",
+    ),
     onPlay: (ctx) => {
       ctx.queue.addToBottom({ kind: "effect", ref: "colorless/secretTechniqueChoose" });
     },
@@ -170,6 +173,9 @@ export const colorlessRares: CardDef[] = [
     upgradeValues: {},
     keywords: ["exhaust"],
     upgradeKeywords: [], // upgraded Secret Weapon no longer Exhausts
+    canUse: (ctx) => ctx.combat!.player.piles.draw.some(
+      (iid) => ctx.bundle.cards.get(ctx.combat!.cards[iid]!.defId)?.type === "attack",
+    ),
     onPlay: (ctx) => {
       ctx.queue.addToBottom({ kind: "effect", ref: "colorless/secretWeaponChoose" });
     },

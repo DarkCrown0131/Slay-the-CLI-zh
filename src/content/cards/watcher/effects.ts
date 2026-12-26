@@ -266,7 +266,17 @@ function meditateChoose(ctx: EffectCtx, args: unknown): void {
   if (discard.length === 0) return;
   const take = Math.min(n, discard.length);
   if (discard.length <= take) {
-    for (const iid of discard) meditateTake(ctx, iid);
+    // MeditateAction marks every candidate Retain before the hand-size check
+    // when it moves the whole discard pile. A card that does not fit stays in
+    // the discard pile and keeps Retain for when it is drawn later.
+    for (const iid of discard) {
+      const c = ctx.combat!.cards[iid];
+      if (c) c.retainOnce = true;
+    }
+    for (const iid of discard) {
+      if (ctx.combat!.player.piles.hand.length >= 10) break;
+      moveCard(ctx, iid, "hand");
+    }
     return;
   }
   pauseChoice(
@@ -291,9 +301,9 @@ function meditateResume(ctx: EffectCtx, args: unknown): void {
 
 /**
  * Omniscience: choose a draw-pile card; play it twice (free, autoplayed), the
- * second play exhausts it. ENGINE-NOTE: both plays share one target roll made
- * here (the game re-targets each resolution); a power chosen here vanishes
- * after its first play, so its duplicate fizzles (the game replays a copy).
+ * original exhausts after its play and the second play is a purge-on-use copy.
+ * Both queue items roll a fresh random target when they reach the front of the
+ * queue, so a Power really resolves twice and a dead first target is rerolled.
  */
 function omniscienceChoose(ctx: EffectCtx): void {
   const draw = [...ctx.combat!.player.piles.draw];
@@ -314,23 +324,23 @@ function omnisciencePlay(ctx: EffectCtx, iid: CardInstanceId): void {
   const combat = ctx.combat!;
   const c = combat.cards[iid];
   if (!c) return;
-  const def = ctx.bundle.cards.get(c.defId);
-  const needsTarget = cardTargetsEnemy(def);
-  const target = needsTarget ? randomAliveIdx(ctx) : null;
-  if (needsTarget && target === null) return;
-  const mk = (exhaustOnUse: boolean): CardQueueItem => ({
-    iid,
-    target,
+  const copyIid = combat.nextCardInstanceId++;
+  combat.cards[copyIid] = { ...c, iid: copyIid, masterIdx: null };
+  moveCard(ctx, iid, "limbo");
+  const mk = (playIid: CardInstanceId, purgeOnUse: boolean, exhaustOnUse: boolean): CardQueueItem => ({
+    iid: playIid,
+    target: null,
     energyOnUse: combat.player.energy,
     ignoreEnergyTotal: true,
     regardlessOfCost: true,
-    purgeOnUse: false,
+    purgeOnUse,
     exhaustOnUse,
     autoplayed: true,
     via: "OMNISCIENCE",
+    randomTarget: true,
   });
-  combat.cardQueue.unshift(mk(true)); // second play: "and Exhaust it"
-  combat.cardQueue.unshift(mk(false)); // first play resolves first
+  combat.cardQueue.unshift(mk(copyIid, true, false)); // second play: purge a copy
+  combat.cardQueue.unshift(mk(iid, false, true)); // first play exhausts the original
 }
 
 function omniscienceResume(ctx: EffectCtx, args: unknown): void {

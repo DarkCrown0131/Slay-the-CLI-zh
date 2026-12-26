@@ -41,6 +41,21 @@ export function runQueue(ctx: EffectCtx): void {
     // action queue empty: drain next card play
     const item = ctx.combat!.cardQueue.shift();
     if (item) {
+      // Omniscience's NewQueueCardAction asks the queue for a random target at
+      // play time. Re-roll here so a second play never keeps a target that the
+      // first play already killed.
+      if (item.randomTarget) {
+        const queued = item.iid !== null ? ctx.combat!.cards[item.iid] : undefined;
+        const queuedDef = queued ? ctx.bundle.cards.get(queued.defId) : undefined;
+        if (cardTargetsEnemy(queuedDef)) {
+          const alive = ctx.combat!.monsters.filter((m) => !m.isDead && !m.isEscaped);
+          item.target = alive.length > 0
+            ? alive[ctx.rng("cardRandomRng").random(alive.length - 1)]!.idx
+            : null;
+        } else {
+          item.target = null;
+        }
+      }
       resolveCardPlay(ctx, item);
       continue;
     }
@@ -505,12 +520,14 @@ function cardCtx(ctx: EffectCtx, c: CardInstance, target: number | null, energyO
   return { ...ctx, card: c, target, energyOnUse, upgraded: c.upgrades > 0 };
 }
 
+export type CostContext = Pick<EffectCtx, "bundle" | "run" | "combat">;
+
 /** Cost after dynamicCost + modifyCardCost hooks (Corruption: skills 0). X (-1) and unplayable (-2) pass through. */
-export function effectiveCost(ctx: EffectCtx, c: CardInstance): number {
+export function effectiveCost(ctx: CostContext, c: CardInstance): number {
   if (c.cost < 0) return c.cost;
   const def = ctx.bundle.cards.get(c.defId);
-  const base = def?.dynamicCost ? def.dynamicCost(ctx, c) : c.costForTurn;
-  const v = foldHook(ctx, PLAYER, "modifyCardCost", base, c);
+  const base = def?.dynamicCost ? def.dynamicCost(ctx as EffectCtx, c) : c.costForTurn;
+  const v = foldHook(ctx as EffectCtx, PLAYER, "modifyCardCost", base, c);
   return Math.max(0, Math.floor(v));
 }
 
@@ -580,6 +597,12 @@ function resolveCardPlay(ctx: EffectCtx, item: CardQueueItem): void {
   fireHook(ctx, PLAYER, "onUseCard", c, item.target);
   for (const m of combat.monsters) {
     if (!m.isDead && !m.isEscaped) fireHook(ctx, monster(m.idx), "onUseCard", c, item.target);
+  }
+
+  // The remaining cards in hand fire while-other-card-played triggers now.
+  for (const iid of combat.player.piles.hand) {
+    const held = combat.cards[iid];
+    if (held) ctx.bundle.cards.get(held.defId)?.onOtherCardPlayed?.(cardCtx(ctx, held, null, 0));
   }
 
   // 3. terminal destination resolves AFTER the card's queued actions
